@@ -35,6 +35,10 @@ test('public build includes all viewer modules and excludes private and desktop 
       assert.ok((await stat(dependency)).isFile(), `${file}: missing ${match[1]}`)
     }
   }
+  // the site's operator is in42 GmbH: no page carries LimTec's register number, VAT ID or mail address
+  for (const page of files.filter(file => file.endsWith('.html'))) {
+    assert.doesNotMatch(await readFile(resolve(dist, page), 'utf8'), /limtec\.de|HRB 30954|236898869/, `${page}: LimTec's company data`)
+  }
   // the Content-Security-Policy allows no inline scripts: every page loads its script from a file
   for (const page of files.filter(file => file.endsWith('.html'))) {
     assert.doesNotMatch(await readFile(resolve(dist, page), 'utf8'), /<script\b(?![^>]*\ssrc=)[^>]*>/, `${page}: inline script`)
