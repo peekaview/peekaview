@@ -97,8 +97,9 @@ impl Stream {
     }
 
     /// The covered parts for the viewers: [x, y, w, h, own] – normalized to the window (0..1),
-    /// own = 1 for one of PeekaView's own windows, 2 for the toolbar on a shared screen (in the
-    /// picture and usable – viewers see it marked as the presenter's).
+    /// own = 1 for one of PeekaView's own windows, 2 for the toolbar where it is in the picture (a
+    /// shared screen; on macOS also over a shared window) – usable, viewers see it marked as the
+    /// presenter's.
     pub fn cover(&self) -> Vec<[f64; 5]> {
         self.covers
             .iter()
@@ -131,6 +132,8 @@ pub struct Shared {
     /// a remote session in a permanent room: viewers may start its applications
     pub remote: Option<Room>,
     pub fixed_call: Option<String>,
+    /// a viewer unlocked the presenter's screen: it is locked again when the share ends
+    pub unlocked: AtomicBool,
 }
 
 impl Shared {
@@ -386,6 +389,7 @@ pub async fn start(app: AppHandle, mut opts: StartOptions) -> Result<Value, Stri
         secret: secret.clone(),
         remote: opts.remote.clone(),
         fixed_call: opts.fixed_call.clone(),
+        unlocked: AtomicBool::new(false),
     });
 
     let mut videos = Vec::new();
@@ -398,7 +402,8 @@ pub async fn start(app: AppHandle, mut opts: StartOptions) -> Result<Value, Stri
     let ctrl = control::spawn(shared.clone());
     let host_color = opts.color.clone().unwrap_or_else(|| "#ffffff".into());
     let hub = Hub::start(app.clone(), shared.clone(), ctrl.clone(), &secret, signing_key, &relays, ice.clone(), (opts.name.clone(), host_color), out_rx, frame_rx, {
-        let mut admission = Admission::new(crate::rooms::by_secret(&app, &secret).and_then(|r| r.pin), opts.admitted.clone());
+        let room = crate::rooms::by_secret(&app, &secret);
+        let mut admission = Admission::new(room.as_ref().and_then(|r| r.pin.clone()), opts.admitted.clone()).for_room(room.as_ref().map(|r| r.id.as_str()));
         admission.allow_devices(call_devices);
         admission
     });
@@ -649,6 +654,11 @@ pub fn stop(app: &AppHandle, reason: Option<&str>, forget: bool) {
         resume::clear(app);
     }
     let Some(session) = app.state::<SessionState>().0.lock().unwrap().take() else { return };
+    // Whoever ends it, and also before a restart: a screen that a viewer unlocked is not left
+    // open. Viewers can end the share themselves (the toolbar is theirs to use).
+    if session.shared.unlocked.load(Ordering::Relaxed) {
+        crate::lock::lock();
+    }
     if let Some(rec) = session.shared.recorder.lock().unwrap().take() {
         let app = app.clone();
         std::thread::spawn(move || {
