@@ -263,7 +263,7 @@ impl Pipeline {
                     self.dirty = false;
                     self.repeat = false;
                     self.last_input = Instant::now();
-                    self.pacer.encoded(self.last_input);
+                    self.pacer.encoded(self.last_input, frame_interval);
                     if want_key {
                         self.shared.need_key.store(false, Ordering::Relaxed);
                         self.last_key = Instant::now();
@@ -329,8 +329,9 @@ impl Pipeline {
         let (frames, shared) = (&self.frames, &self.shared);
         let (w, h) = (encoder.width as usize, encoder.height as usize);
         // what the viewers' network takes
-        encoder.set_bitrate(shared.target_bitrate(w, h));
-        shared.bitrate.store(encoder.bitrate, Ordering::Relaxed);
+        let bitrate = shared.target_bitrate(w, h);
+        encoder.set_rate(bitrate, shared.frame_rate());
+        shared.bitrate.store(bitrate, Ordering::Relaxed);
         let started = Instant::now();
         let mut sink = |data: Vec<u8>, key: bool| {
             shared.encode_time(started.elapsed());
@@ -701,8 +702,12 @@ fn find_encoder(flags: MFT_ENUM_FLAG) -> Option<IMFTransform> {
 }
 
 impl Encoder {
-    /// New target bitrate (bit/s), e.g. when the network gets slower or faster.
-    fn set_bitrate(&mut self, bitrate: u32) {
+    /// New target bitrate (bit/s) at `fps`, e.g. when the network gets slower or faster.
+    fn set_rate(&mut self, bitrate: u32, fps: f64) {
+        // The encoder gives every frame its share of the FPS it was set up with. Fewer frames get
+        // as much more bitrate, so that each may be larger (Chromium does the same instead of
+        // restarting the stream with another frame rate: https://crbug.com/1295815).
+        let bitrate = (bitrate as f64 * FPS as f64 / fps) as u32;
         if bitrate == self.bitrate {
             return;
         }

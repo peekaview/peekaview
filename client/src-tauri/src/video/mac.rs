@@ -65,7 +65,7 @@ impl EncState {
             return;
         }
         // what the viewers' network takes
-        encoder.set_bitrate(self.shared.target_bitrate(w, h));
+        encoder.set_rate(self.shared.target_bitrate(w, h), self.shared.frame_rate());
         self.shared.bitrate.store(encoder.bitrate, Ordering::Relaxed);
         if self.last_key.elapsed() >= KEY_GAP && self.shared.need_key.swap(false, Ordering::Relaxed) {
             key = true;
@@ -81,7 +81,7 @@ impl EncState {
             self.last_key = Instant::now();
         }
         self.last_frame = Instant::now();
-        self.pacer.encoded(self.last_frame);
+        self.pacer.encoded(self.last_frame, self.shared.frame_interval());
     }
 }
 
@@ -299,6 +299,11 @@ impl Video {
         }
         let mut state = self.state.lock().unwrap();
         let shared = state.shared.clone();
+        if state.encoder.as_ref().is_some_and(|e| e.take_left_out()) {
+            state.pacer.left_out();
+            // (no result comes for it: the times of the frames on their way no longer match)
+            state.submitted.lock().unwrap().clear();
+        }
         if shared.need_key.load(Ordering::Relaxed)
             && state.last_frame.elapsed() > Duration::from_millis(150)
             && state.last_key.elapsed() >= KEY_GAP
