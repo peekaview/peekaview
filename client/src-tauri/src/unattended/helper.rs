@@ -9,6 +9,7 @@ use tauri::AppHandle;
 use super::{log, store};
 
 pub fn start(app: &AppHandle) {
+    super::init_pin_guard();
     let links = store::get();
     crate::log(&format!("helper: {} links", links.rooms.len()));
     // the helper's own settings (in the SYSTEM profile): name and relays from the store; no voice,

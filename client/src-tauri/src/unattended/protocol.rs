@@ -23,6 +23,11 @@ pub enum Request {
     Status {},
     /// The links for access without sign-in changed (written by the elevated install step).
     Reload {},
+    /// Stop serving these links (ids) right away: they were deleted, renewed or got another PIN.
+    /// Giving access up needs no administrator, handing over the new version does.
+    Withdraw { rooms: Vec<String> },
+    /// Unlock a link (id) that is locked after too many wrong PINs.
+    Unlock { room: String },
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -30,7 +35,14 @@ pub enum Request {
 pub enum Response {
     Ok {},
     Error { message: String },
-    Status { version: String, helper: bool, session: u32, rooms: u32 },
+    Status {
+        version: String,
+        helper: bool,
+        session: u32,
+        rooms: u32,
+        /// links (ids) locked after too many wrong PINs
+        locked: Vec<String>,
+    },
 }
 
 /// The bytes of one message on the pipe.
@@ -71,12 +83,12 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        for req in [Request::Sas {}, Request::Status {}, Request::Reload {}] {
+        for req in [Request::Sas {}, Request::Status {}, Request::Reload {}, Request::Withdraw { rooms: vec!["r1".into()] }, Request::Unlock { room: "r1".into() }] {
             let bytes = encode(&req);
             assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize, bytes.len() - 4);
             assert_eq!(read::<Request>(&mut &bytes[..]).unwrap(), req);
         }
-        let status = Response::Status { version: "2.0.0".into(), helper: true, session: 1, rooms: 2 };
+        let status = Response::Status { version: "2.0.0".into(), helper: true, session: 1, rooms: 2, locked: vec!["r1".into()] };
         assert_eq!(read::<Response>(&mut &encode(&status)[..]).unwrap(), status);
         assert_eq!(std::str::from_utf8(&encode(&Request::Sas {})[4..]).unwrap(), r#"{"t":"sas"}"#);
     }

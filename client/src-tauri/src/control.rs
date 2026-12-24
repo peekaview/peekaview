@@ -337,7 +337,7 @@ impl Controller {
                 #[cfg(target_os = "windows")]
                 {
                     if crate::unattended::helper() {
-                        crate::unattended::client::sas()
+                        crate::unattended::client::ask(&crate::unattended::protocol::Request::Sas {})
                     } else {
                         Err("Strg+Alt+Entf geht nur über den PeekaView-Dienst („Auch ohne Anmeldung“ beim festen Link).".into())
                     }

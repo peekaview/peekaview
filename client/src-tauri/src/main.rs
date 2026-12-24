@@ -438,11 +438,13 @@ fn set_settings(app: AppHandle, patch: serde_json::Value) -> serde_json::Value {
 
 #[tauri::command]
 fn rooms_list(app: AppHandle) -> Vec<serde_json::Value> {
-    rooms::all(&app)
+    let rooms = rooms::all(&app);
+    let locked = unattended::locked(&rooms);
+    rooms
         .iter()
         .map(|r| {
             let mut view = r.view();
-            view["locked"] = pin_guard::locked(&r.id).into();
+            view["locked"] = (pin_guard::locked(&r.id) || locked.contains(&r.id)).into();
             view
         })
         .collect()
@@ -489,6 +491,7 @@ fn room_renew(app: AppHandle, id: String) -> Result<(), String> {
 fn room_unlock(app: AppHandle, id: String) -> Result<(), String> {
     let room = rooms::get(&app, &id).ok_or("Raum nicht gefunden")?;
     pin_guard::reset(&room.id);
+    unattended::unlock(&room)?;
     log(&format!("pin_guard: room {} unlocked on this computer", room.id));
     rooms_changed(&app);
     Ok(())

@@ -333,6 +333,13 @@
     rooms = await invoke('rooms_list')
     render()
     refreshUnattended()
+    // (the Windows service locks a link without telling the app: looked at when coming back)
+    addEventListener('focus', async () => {
+      const now = await invoke('rooms_list')
+      if (JSON.stringify(now) === JSON.stringify(rooms)) return
+      rooms = now
+      render()
+    })
 
     // ------------------------------------------------------------ pages
     function selectPage(tab) {
