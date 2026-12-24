@@ -13,11 +13,12 @@
 // input), no recording, a single source. The state says `light: true`, so viewers can explain
 // that instead of offering "Steuern"; `clipboard: true`: the shared clipboard is there.
 //
-// On to PeekaView Desktop (for "Steuern"): handoverLink() opens the app with this room's secret,
-// the presenter key and who was let in. The app presents in the same room with the same key – the
-// link stays the same, nobody is asked again. As soon as it is live (its presence beacon, signed
-// with our key but not sent by us – Signaling's onTwin), this share steps down: every viewer gets
-// `{t: 'end', next: 'desktop'}` and says hello again, which the app answers with its own offer.
+// On to PeekaView Desktop (for "Steuern"): handoverLink() opens the app with this room's secret and
+// the presenter key. The app presents in the same room with the same key – the link stays the same.
+// Who was let in here is not handed over: any website can open such a link, so the app asks its
+// presenter about every viewer itself. As soon as it is live (its presence beacon, signed with our
+// key but not sent by us – Signaling's onTwin), this share steps down: every viewer gets
+// `{t: 'end', next: 'desktop'}` and says hello again, which the app takes as a join request.
 // The shared clipboard lives in this tab: it is emptied (the app starts its own).
 
 import { Signaling, newRoomSecret, hex } from './signal.js'
@@ -32,6 +33,7 @@ export const HOST_ID = 0
 export const HOST_COLOR = '#0ea5e9'
 const MAX_VIEWERS = 12
 const REQUEST_TIMEOUT = 25000
+const LOST_AFTER = 5000 // ms a viewer's connection may be gone before it counts as left
 const ANNOTATIONS = ['ptr', 'ping', 'draw', 'clear', 'hide']
 
 const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -44,8 +46,8 @@ export class LightHost {
    *          surface?: () => string|undefined, size?: () => {width, height}, sources?: MediaStreamTrack[]}} options
    *   surface, size: what is shared and how large, when `stream` is made from another picture (a
    *   window cut out of the whole screen); sources: tracks behind it, stopped with the share
-   *   room: continue a room another host started – {secret, secretKey, admitted} (what the desktop
-   *   app gets from handoverLink(); the tests' stand-in for the app)
+   *   room: continue a room another host started – {secret, secretKey} (what the desktop app gets
+   *   from handoverLink(); the tests' stand-in for the app)
    */
   constructor({ stream, name, mode = 'draw', relays, site = new URL('./', location.href).href, turnService = TURN_SERVICE, onChange, onAnnotation, onEnded, surface, size, sources = [], room = null }) {
     this.stream = stream
@@ -75,7 +77,7 @@ export class LightHost {
     })
     this.onClip = null
     this.requests = new Map() // peer key -> {peer, name, color, seen}
-    this.admitted = new Set(room?.admitted ?? [])
+    this.admitted = new Set()
     // handoverLink() was opened: PeekaView Desktop may take over
     this.handingOver = false
     this.denied = new Set()
@@ -167,13 +169,13 @@ export class LightHost {
   // ------------------------------------------------------------ on to PeekaView Desktop
 
   /**
-   * `peekaview://continue?…` – opens PeekaView Desktop to go on with this share: the room, its
-   * presenter key (hex) and the viewers let in. Only for the presenter's own computer: whoever has
-   * the key can present in this room.
+   * `peekaview://continue?…` – opens PeekaView Desktop to go on with this share: the room and its
+   * presenter key (hex). Only for the presenter's own computer: whoever has the key can present
+   * in this room.
    */
   handoverLink() {
     this.handingOver = true
-    const q = new URLSearchParams({ room: this.secret, key: hex(this.secretKey), admitted: [...this.admitted].join(','), name: this.name, mode: this.mode })
+    const q = new URLSearchParams({ room: this.secret, key: hex(this.secretKey), name: this.name, mode: this.mode })
     return `peekaview://continue?${q}`
   }
 
@@ -314,8 +316,17 @@ export class LightHost {
         v.connected = true
         v.connectedAt = Date.now()
         this.changed()
+        clearTimeout(v.lost)
+      } else if (pc.connectionState === 'connected') {
+        // (back after a short gap)
+        clearTimeout(v.lost)
       } else if (['failed', 'closed'].includes(pc.connectionState) && this.viewers.get(peer) === v) {
         this.remove(v)
+      } else if (pc.connectionState === 'disconnected' && v.connected) {
+        // gone without a word (the browser closed, the computer asleep, the network away): it does not
+        // answer any more – gone in a few seconds, unless it is back by then
+        clearTimeout(v.lost)
+        v.lost = setTimeout(() => pc.connectionState !== 'connected' && this.remove(v), LOST_AFTER)
       }
     }
     // the picture as slot 0 (the viewer finds the window by the stream id "w<slot>", 0 without)
@@ -323,6 +334,8 @@ export class LightHost {
     preferH264(pc, sender)
     v.dc = pc.createDataChannel('pv', { ordered: true })
     v.dc.onopen = () => this.opened(v)
+    // (closed from the other side – the page closed: at once)
+    v.dc.onclose = () => this.remove(v)
     v.dc.onmessage = (e) => {
       if (typeof e.data !== 'string' || e.data.length > 65536) return
       try {
@@ -343,6 +356,7 @@ export class LightHost {
 
   remove(v) {
     if (this.viewers.get(v.peer) !== v) return
+    clearTimeout(v.lost)
     this.viewers.delete(v.peer)
     try {
       v.pc.close()

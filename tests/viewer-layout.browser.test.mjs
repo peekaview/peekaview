@@ -128,24 +128,52 @@ test('viewer toolbar stays at the top; initial windows fit below it without scro
   await evaluate(`qa.receive(${JSON.stringify({...foreground,mode:'control'})});qa.sent=[];qa.pointer(1,'pointerdown');qa.pointer(1,'pointerup');true`)
   assert.deepEqual(await evaluate('qa.sent.filter(m=>m.t==="mouse").map(m=>m.a)'),['down','up'])
   // Remote control: where another window lies over the presenter's, the picture is marked – the
-  // hint sits in the largest part, PeekaView's own windows (toolbar) are named, and the marking
+  // stripes carry no words, PeekaView's own windows are named, and the marking
   // never takes the pointer
   const covering={...foreground,mode:'control',windows:foreground.windows.map((w,i)=>i===1?{...w,cover:[[.5,0,.5,.25,0],[.6,.1,.2,.7,0],[.3,.9,.3,.06,1]]}:w)}
   await evaluate(`qa.receive(${JSON.stringify(covering)});true`);await settle()
   const coverGeometry=`(()=>{const c=qa.wm.wins.get(1).el.querySelector('.pv-cover'),r=c.getBoundingClientRect(),v=qa.wm.wins.get(1).view.getBoundingClientRect(),rel=e=>{const p=e.getBoundingClientRect();return [Math.round((p.left-v.left)/v.width*100),Math.round((p.top-v.top)/v.height*100),Math.round(p.width/v.width*100),Math.round(p.height/v.height*100)]};
    return {shown:r.width>0,parts:[...c.querySelectorAll('.pv-cover-fill div')].map(d=>[...rel(d),d.classList.contains('own')]),labels:[...c.querySelectorAll('.pv-cover-label')].map(l=>[...rel(l).slice(0,2),l.textContent]),events:getComputedStyle(c).pointerEvents,others:[0,2,3].every(s=>qa.wm.wins.get(s).el.querySelector('.pv-cover').hidden)}})()`
   assert.deepEqual(await evaluate(coverGeometry),
-   {shown:true,parts:[[50,0,50,25,false],[60,10,20,70,false],[30,90,30,6,true]],labels:[[60,10,'VerdecktKlicks kommen hier nicht an'],[30,90,'PeekaViewnicht steuerbar']],events:'none',others:true})
+   {shown:true,parts:[[50,0,50,25,false],[60,10,20,70,false],[30,90,30,6,true]],labels:[[30,90,'PeekaViewnicht steuerbar']],events:'none',others:true})
   // an older host sends no own flag
   await evaluate(`qa.receive(${JSON.stringify({...covering,windows:covering.windows.map((w,i)=>i===1?{...w,cover:[[.5,0,.5,.25]]}:w)})});true`)
-  assert.deepEqual((await evaluate(coverGeometry)).labels,[[50,0,'VerdecktKlicks kommen hier nicht an']])
+  assert.deepEqual(await evaluate(coverGeometry),{shown:true,parts:[[50,0,50,25,false]],labels:[],events:'none',others:true})
   await evaluate(`qa.receive(${JSON.stringify({...covering,mode:'view'})});true`)
   assert.equal(await evaluate("qa.wm.wins.get(1).el.querySelector('.pv-cover').hidden"),true,'only remote control is affected')
   await evaluate(`qa.receive(${JSON.stringify(covering)});qa.receive(${JSON.stringify({...covering,windows:covering.windows.map(w=>({...w,cover:[]}))})});true`)
   assert.equal(await evaluate("qa.wm.wins.get(1).el.querySelector('.pv-cover').hidden"),true,'uncovered again')
+  // a shared window with the presenter's PeekaView toolbar over it (macOS: in the picture): the
+  // toolbar is framed as the presenter's, never striped or named "nicht steuerbar" – another
+  // window over it stays striped while controlling
+  const withToolbar={...covering,windows:covering.windows.map((w,i)=>i===1?{...w,cover:[[.5,.25,.5,.25,0],[.25,0,.375,.0625,2]]}:w)}
+  const toolbarOverWindow="(()=>{const c=qa.wm.wins.get(1).el.querySelector('.pv-cover');return {hidden:c.hidden,fill:[...c.querySelectorAll('.pv-cover-fill div')].map(d=>[d.style.left,d.style.top]),labels:[...c.querySelectorAll('.pv-cover-label')].map(l=>l.textContent),marks:[...c.querySelectorAll('.pv-cover-mark')].map(m=>[m.style.left,m.style.top,m.textContent])}})()"
+  for(const [mode,fill] of [['control',[['50%','25%']]],['view',[]]]){
+   await evaluate(`qa.receive(${JSON.stringify({...withToolbar,mode})});true`);await settle()
+   assert.deepEqual(await evaluate(toolbarOverWindow),{hidden:false,fill,labels:[],marks:[['25%','0%','PeekaView der teilenden Person']]},mode)
+  }
+  await evaluate(`qa.receive(${JSON.stringify({...covering,windows:covering.windows.map(w=>({...w,cover:[]}))})});true`)
   // a shared screen: the toolbar on it is marked as well
   await evaluate(`qa.receive(${JSON.stringify(state(1,{windows:[{w:0,kind:'screen',title:'Bildschirm',pw:3200,ph:2000,cover:[[.35,0,.3,.03,1]]}]}))});true`);await settle()
   assert.deepEqual(await evaluate("[...qa.wm.wins.get(0).el.querySelectorAll('.pv-cover-label')].map(l=>l.textContent)"),['PeekaViewnicht steuerbar'])
+  // a newer host: the toolbar is in the picture and usable – framed red with one name tag, also
+  // while only watching, without the striped "nicht steuerbar" fill
+  const toolbarMark="(()=>{const c=qa.wm.wins.get(0).el.querySelector('.pv-cover');return {hidden:c.hidden,marks:c.querySelectorAll('.pv-cover-mark').length,tags:[...c.querySelectorAll('.pv-cover-mark span')].map(s=>s.textContent),fill:c.querySelectorAll('.pv-cover-fill div').length,labels:c.querySelectorAll('.pv-cover-label').length,border:getComputedStyle(c.querySelector('.pv-cover-mark')).borderTopColor}})()"
+  for(const mode of ['view','control']){
+   await evaluate(`qa.receive(${JSON.stringify(state(1,{mode,windows:[{w:0,kind:'screen',title:'Bildschirm',pw:3200,ph:2000,cover:[[.35,0,.3,.03,2],[.4,.035,.2,.1,2]]}]}))});true`);await settle()
+   assert.deepEqual(await evaluate(toolbarMark),{hidden:false,marks:2,tags:['PeekaView der teilenden Person'],fill:0,labels:0,border:'rgb(239, 68, 68)'},mode)
+  }
+  // the name tag only while the pointer is on the bar – always shown, it was in the way
+  const tag="(()=>{const c=qa.wm.wins.get(0).el.querySelector('.pv-cover');return {hover:c.classList.contains('hover'),opacity:getComputedStyle(c.querySelector('.pv-cover-mark span')).opacity}})()"
+  assert.deepEqual(await evaluate(tag),{hover:false,opacity:'0'})
+  const pointAt=(sel,type='pointermove')=>`(()=>{const v=qa.wm.wins.get(0).el.querySelector('.pv-view'),r=(${sel}).getBoundingClientRect();v.dispatchEvent(new PointerEvent('${type}',{bubbles:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));return true})()`
+  await evaluate(pointAt("qa.wm.wins.get(0).el.querySelectorAll('.pv-cover-mark')[1]"))
+  assert.equal(await evaluate(tag+'.hover'),true,'pointer on a part of the bar')
+  await evaluate(pointAt("qa.wm.wins.get(0).el.querySelector('video')"))
+  assert.equal(await evaluate(tag+'.hover'),false,'pointer elsewhere in the picture')
+  await evaluate(pointAt("qa.wm.wins.get(0).el.querySelector('.pv-cover-mark')"))
+  await evaluate(pointAt("qa.wm.wins.get(0).el.querySelector('.pv-cover-mark')",'pointerleave'))
+  assert.equal(await evaluate(tag+'.hover'),false,'pointer left the picture')
   await evaluate(`qa.receive(${JSON.stringify(foreground)});true`)
   // An explicit title-bar click can raise a background window with arrangement permission,
   // including while watching or annotating. Only a new host state unlocks annotations.

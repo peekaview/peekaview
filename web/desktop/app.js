@@ -180,7 +180,7 @@ $('cancel-switch').addEventListener('click', () => {
 
 // red frames around the picked windows while picking (and this window is in front)
 function highlight() {
-  const picking = permissionsReady && !$('picker').hidden && document.hasFocus()
+  const picking = permissionsReady && !$('picker').hidden && document.hasFocus() && document.visibilityState === 'visible'
   invoke('highlight', { sources: picking ? selected : [] })
 }
 window.addEventListener('focus', () => {
@@ -340,8 +340,7 @@ async function start() {
       turnUrls: settings.turn_urls ?? [],
       turnSecret: settings.turn_secret || null,
       fixedCall,
-      // a share continued from the browser: who was let in there, what they may
-      admitted: invite?.admitted ?? null,
+      // a share continued from the browser: what viewers may
       mode: invite?.mode ?? null,
     })
     // (taken over: its key is the running share's now, not one for the next share)
@@ -388,7 +387,7 @@ async function switchSource() {
 
 // ------------------------------------------------------------------ invitations (peekaview://share?…)
 // … and a share from the browser to go on with here (peekaview://continue?…): the same room and
-// link, the viewers let in there stay let in; the browser tab steps down once this share is live
+// link; the browser tab steps down once this share is live, its viewers ask to come in here
 
 function applyInvite(data) {
   invite = data
@@ -398,9 +397,8 @@ function applyInvite(data) {
   if (!invite) return
   if (invite.name) $('name').value = invite.name
   if (invite.handover) {
-    const n = invite.admitted?.length ?? 0
     $('invite-room').textContent = 'Freigabe aus dem Browser weiterführen'
-    $('invite-server').textContent = `${n === 1 ? 'Dein Zuschauer wechselt' : n ? `Deine ${n} Zuschauer wechseln` : 'Wer zusieht, wechselt'} von selbst mit – mit demselben Link. Danach kannst du in der Leiste „Steuern“ erlauben.`
+    $('invite-server').textContent = 'Deine Zuschauer wechseln mit demselben Link mit, du lässt sie hier noch einmal zu. Danach kannst du in der Leiste „Steuern“ erlauben.'
   } else {
     $('invite-room').textContent = 'Einladung zu einer Bildschirmfreigabe'
     // always show where the viewers will watch

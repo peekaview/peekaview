@@ -10,6 +10,7 @@ mod invite;
 mod local_network;
 mod lock;
 mod p2p;
+mod pin_guard;
 #[cfg(target_os = "macos")]
 mod macos;
 mod permissions;
@@ -67,13 +68,11 @@ async fn start_share(
     turn_secret: Option<String>,
     signing_key: Option<String>,
     fixed_call: Option<String>,
-    // a share continued from the browser (peekaview://continue): who was let in there, and
-    // what they were allowed (only "view" or "draw" – remote control is switched on here)
-    admitted: Option<Vec<String>>,
+    // a share continued from the browser (peekaview://continue): what viewers may (only "view"
+    // or "draw" – remote control is switched on here)
     mode: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let room = room.filter(|r| !r.trim().is_empty());
-    let admitted: Vec<String> = admitted.unwrap_or_default().into_iter().filter(|p| p.len() == 64 && p.bytes().all(|b| b.is_ascii_hexdigit())).take(12).collect();
     let mode = mode.as_deref().and_then(session::Mode::parse).filter(|m| *m != session::Mode::Control);
     let clean = |l: Option<Vec<String>>| l.unwrap_or_default().into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let opts = session::StartOptions {
@@ -87,7 +86,7 @@ async fn start_share(
         turn_urls: clean(turn_urls),
         turn_secret: turn_secret.filter(|s| !s.is_empty()),
         signing_key: signing_key.filter(|k| !k.is_empty()),
-        admitted,
+        admitted: vec![],
         remote: None,
         fixed_call,
     };
@@ -244,17 +243,45 @@ struct Toolbar {
     /// the grip was grabbed: moves come from the user until the next resize (our own resizes
     /// move the window too – Cocoa keeps the bottom-left corner)
     dragging: bool,
+    /// folded at the screen's right edge
+    collapsed: bool,
+    /// right edge of the bar inside the window (logical px)
+    bar_right: f64,
+    /// folded: the top edge the user moved it to along the screen's edge (physical px), and the
+    /// window's top edge when that move started
+    dock_y: Option<i32>,
+    dock_start: Option<i32>,
 }
 
-static TOOLBAR: std::sync::Mutex<Toolbar> = std::sync::Mutex::new(Toolbar { anchor: None, bar_left: 0.0, dragging: false });
+static TOOLBAR: std::sync::Mutex<Toolbar> =
+    std::sync::Mutex::new(Toolbar { anchor: None, bar_left: 0.0, dragging: false, collapsed: false, bar_right: 0.0, dock_y: None, dock_start: None });
 
-/// The toolbar of a running share reports the size it needs (bar only, or bar + join requests)
-/// and where the bar starts inside it.
+/// The toolbar of a running share reports the size it needs (bar only, or bar + join requests),
+/// where the bar starts inside it and the parts that show something (`parts`: [x, y, w, h] in CSS
+/// px – the rest is transparent margin for the shadow). Folded (`collapsed`), only the owl and the
+/// grip stick out of the screen's right edge.
 #[tauri::command]
-fn toolbar_resize(window: tauri::WebviewWindow, width: f64, height: f64, bar_left: Option<f64>) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+fn toolbar_resize(window: tauri::WebviewWindow, width: f64, height: f64, bar_left: Option<f64>, bar_right: Option<f64>, parts: Option<Vec<[f64; 4]>>, collapsed: Option<bool>) -> Result<(), String> {
+    if let Some(parts) = parts {
+        // input space: macOS points (= CSS px), elsewhere physical pixels
+        #[cfg(target_os = "macos")]
+        let k = 1.0;
+        #[cfg(not(target_os = "macos"))]
+        let k = window.scale_factor().unwrap_or(1.0);
+        let parts = parts
+            .iter()
+            .filter(|p| p.iter().all(|v| v.is_finite()))
+            .map(|[x, y, w, h]| guard::Rect { x: (x * k).floor() as i32, y: (y * k).floor() as i32, w: (w * k).ceil() as i32, h: (h * k).ceil() as i32 })
+            .collect();
+        guard::TOOLBAR.lock().unwrap().1 = Some(parts);
+    }
+    let collapsed = collapsed.unwrap_or(false);
     let mut toolbar = TOOLBAR.lock().unwrap();
     toolbar.dragging = false;
     toolbar.bar_left = bar_left.unwrap_or(0.0);
+    toolbar.bar_right = bar_right.unwrap_or(width);
+    toolbar.collapsed = collapsed;
     let monitors = window.available_monitors().unwrap_or_default();
     let monitor = toolbar
         .anchor
@@ -275,8 +302,10 @@ fn toolbar_resize(window: tauri::WebviewWindow, width: f64, height: f64, bar_lef
         None => (ax + (aw - w) / 2, ay + (4.0 * scale) as i32),
         Some((left, top)) => (left - (toolbar.bar_left * scale) as i32, top),
     };
-    // keep it on the screen (a panel folding out near the bottom pushes it up for a while)
-    let x = x.min(ax + aw - w).max(ax);
+    // keep it on the screen (a panel folding out near the bottom pushes it up for a while);
+    // folded, the bar sits right at the right edge – its shadow margin hangs over it – at the
+    // height it was moved to there
+    let (x, y) = if collapsed { (ax + aw - (toolbar.bar_right * scale) as i32, toolbar.dock_y.unwrap_or(y)) } else { (x.min(ax + aw - w).max(ax), y) };
     let y = y.min(ay + ah - h).max(ay);
     drop(toolbar);
     // size before position (Cocoa keeps the bottom-left corner when resizing)
@@ -285,8 +314,36 @@ fn toolbar_resize(window: tauri::WebviewWindow, width: f64, height: f64, bar_lef
     // `show` makes the toolbar key on macOS, undoing the initial focus of the shared window.
     #[cfg(target_os = "macos")]
     return window.with_webview(|view| unsafe { macos::show_without_focus(view.ns_window()) }).map_err(|e| e.to_string());
+    // (elsewhere the same: a plain `show` would take the focus every time the bar changes size)
     #[cfg(not(target_os = "macos"))]
-    window.show().map_err(|e| e.to_string())
+    {
+        session::show_inactive(&window);
+        Ok(())
+    }
+}
+
+/// Folded at the screen's right edge, the grip moves the bar up and down: `dy` CSS px since the
+/// grip was grabbed, `done` when it is let go.
+#[tauri::command]
+fn toolbar_dock_move(window: tauri::WebviewWindow, dy: f64, done: bool) -> Result<(), String> {
+    let mut toolbar = TOOLBAR.lock().unwrap();
+    if !toolbar.collapsed || !dy.is_finite() {
+        return Ok(());
+    }
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let start = *toolbar.dock_start.get_or_insert(pos.y);
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let height = window.outer_size().map(|s| s.height as i32).unwrap_or(0);
+    let monitor = window.current_monitor().ok().flatten().ok_or("kein Bildschirm")?;
+    let area = monitor.work_area();
+    let (ay, ah) = (area.position.y, area.size.height as i32);
+    let y = (start + (dy * scale).round() as i32).min(ay + ah - height).max(ay);
+    toolbar.dock_y = Some(y);
+    if done {
+        toolbar.dock_start = None;
+    }
+    drop(toolbar);
+    window.set_position(tauri::PhysicalPosition::new(pos.x, y)).map_err(|e| e.to_string())
 }
 
 /// The toolbar of a running share: a small frameless bar at the top edge of the screen, always on
@@ -310,13 +367,26 @@ pub fn open_toolbar(app: &AppHandle) {
         .theme(Some(tauri::Theme::Dark))
         .build()
     {
-        // keep it out of screen captures (macOS: the capture filter excludes our windows)
-        #[cfg(not(target_os = "macos"))]
+        // Unlike PeekaView's other windows, the toolbar is in the picture of a shared screen and
+        // viewers may use it there (they see it marked as the presenter's). The input guard
+        // knows it by its window id.
         Ok(window) => {
-            let _ = window.set_content_protected(true);
+            *guard::TOOLBAR.lock().unwrap() = (None, None);
+            #[cfg(target_os = "macos")]
+            if let Ok(ns) = window.ns_window() {
+                let ns = ns as usize;
+                let _ = app.run_on_main_thread(move || {
+                    let id = unsafe { macos::window_number(ns as *mut std::ffi::c_void) };
+                    guard::TOOLBAR.lock().unwrap().0 = Some(id);
+                });
+            }
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = window.hwnd() {
+                guard::TOOLBAR.lock().unwrap().0 = Some(hwnd.0 as usize as u32);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let _ = window;
         }
-        #[cfg(target_os = "macos")]
-        Ok(_) => {}
         Err(e) => log(&format!("toolbar: {e}")),
     }
 }
@@ -369,7 +439,14 @@ fn set_settings(app: AppHandle, patch: serde_json::Value) -> serde_json::Value {
 
 #[tauri::command]
 fn rooms_list(app: AppHandle) -> Vec<serde_json::Value> {
-    rooms::all(&app).iter().map(|r| r.view()).collect()
+    rooms::all(&app)
+        .iter()
+        .map(|r| {
+            let mut view = r.view();
+            view["locked"] = pin_guard::locked(&r.id).into();
+            view
+        })
+        .collect()
 }
 
 fn rooms_changed(app: &AppHandle) {
@@ -401,9 +478,35 @@ fn room_renew(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Unlocks a room locked after too many wrong PINs – only from this computer's settings window
+/// (viewer windows have no IPC; nothing over a connection reaches this).
+#[tauri::command]
+fn room_unlock(app: AppHandle, id: String) -> Result<(), String> {
+    let room = rooms::get(&app, &id).ok_or("Raum nicht gefunden")?;
+    pin_guard::reset(&room.id);
+    log(&format!("pin_guard: room {} unlocked on this computer", room.id));
+    rooms_changed(&app);
+    Ok(())
+}
+
+/// A room just locked after too many wrong PINs: notification, settings window, tray.
+fn room_locked(app: &AppHandle, id: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    let name = rooms::get(app, id).map(|r| r.name).unwrap_or_default();
+    let _ = app
+        .notification()
+        .builder()
+        .title("PeekaView: Link gesperrt")
+        .body(format!("„{name}“ ist nach {} falschen PINs gesperrt. Entsperren kannst du ihn unter Feste Links.", pin_guard::MAX_FAILURES))
+        .show();
+    tray::refresh(app);
+    let _ = app.emit("rooms", rooms_list(app.clone()));
+}
+
 #[tauri::command]
 fn room_delete(app: AppHandle, id: String) -> Result<(), String> {
     rooms::delete(&app, &id)?;
+    pin_guard::reset(&id);
     rooms_changed(&app);
     Ok(())
 }
@@ -711,10 +814,16 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(session::SessionState::default())
         .manage(invite::PendingInvite::default())
         .setup(|app| {
             settings::get(app.handle());
+            // wrong PINs per permanent room, kept across restarts
+            if let Ok(dir) = app.path().app_data_dir() {
+                let handle = app.handle().clone();
+                pin_guard::init(&dir.join("pin_guard.json"), move |id| room_locked(&handle, id));
+            }
             // macOS asks for local network access right away, not when a phone tries to connect
             local_network::start(app.handle());
             p2p::turn::prefetch();
@@ -800,6 +909,7 @@ fn main() {
             highlight,
             toolbar_resize,
             toolbar_drag,
+            toolbar_dock_move,
             live_info,
             show_picker,
             hide_window,
@@ -838,6 +948,7 @@ fn main() {
             rooms_list,
             room_save,
             room_pin,
+            room_unlock,
             room_renew,
             room_delete,
             room_keys,

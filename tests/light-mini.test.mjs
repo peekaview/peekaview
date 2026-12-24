@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { MiniView, crop, span } from '../web/light-mini.js'
+import { MiniView, crop } from '../web/light-mini.js'
 
 // a canvas that draws nothing
 function fakeCanvas() {
@@ -13,62 +13,73 @@ function fakeCanvas() {
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 const image = { width: 1000, height: 600 }
-const middle = (c) => [(c.x + c.w / 2) / image.width, (c.y + c.h / 2) / image.height]
-async function frames(view, n = 8) {
+async function frames(view, n = 25) {
   for (let i = 0; i < n; i++) {
-    await wait(30)
+    await wait(40)
     view.render()
   }
 }
+const middle = (c) => [c.x + c.w / 2, c.y + c.h / 2]
+const within = (c, px, py) => c.x <= px && px <= c.x + c.w && c.y <= py && py <= c.y + c.h
 
-test('the preview follows the viewers\' pointers right away: one in its middle, several within it; one at rest goes', async () => {
+test('the preview follows the viewers\' pointers calmly: one, at the same size; still in the middle 90 %; past it once to a new part, then still', async () => {
   const view = new MiniView(fakeCanvas())
   try {
     view.reveal({ from: 'anna', points: [[0.2, 0.25], [0.25, 0.3]], capture: { image }, color: '#f00', name: 'Anna' })
     const first = { ...view.spot.crop }
-    assert.ok(Math.abs(middle(first)[0] - 0.225) < 0.01, 'around the stroke first')
 
-    // Anna's pointer: there within a few frames, in the middle
-    view.pointer('anna', 0.6, 0.5)
-    await frames(view)
-    let [x, y] = middle(view.spot.crop)
-    assert.ok(Math.abs(x - 0.6) < 0.01 && Math.abs(y - 0.5) < 0.01, `the pointer in the middle: ${x}, ${y}`)
-    assert.deepEqual([view.spot.crop.w, view.spot.crop.h].map(Math.round), [first.w, first.h].map(Math.round), 'the same size')
+    // inside: nothing moves
+    view.pointer('anna', (first.x + first.w * 0.08) / 1000, (first.y + first.h / 2) / 600)
+    await frames(view, 6)
+    view.pointer('anna', (first.x + first.w * 0.92) / 1000, (first.y + first.h * 0.1) / 600)
+    await frames(view, 6)
+    assert.deepEqual(view.spot.crop, first, 'still while the pointer moves inside')
 
-    // Ben's, too, far away: the part grows to hold both
-    view.pointer('anna', 0.3, 0.3)
-    view.pointer('ben', 0.8, 0.7)
-    await frames(view)
-    const c = view.spot.crop
-    for (const [px, py] of [[300, 180], [800, 420]]) assert.ok(c.x < px && px < c.x + c.w && c.y < py && py < c.y + c.h, `${px},${py} within ${JSON.stringify(c)}`)
-    assert.ok(c.w > first.w + 50, 'larger')
-
-    // Ben rests (Anna goes on moving): his pointer fades and goes, the part follows Anna alone again
-    for (let i = 0; i < 9; i++) {
-      view.pointer('anna', 0.4, 0.4)
-      await wait(250)
-      view.render()
+    // far off to the right: once, softly, to a new part with the pointer in its middle – then still
+    view.pointer('anna', 0.7, 0.4)
+    await frames(view, 4)
+    let c = view.spot.crop
+    assert.ok(c.x > first.x && Math.abs(middle(c)[0] - 700) > 50, `on the way: ${JSON.stringify(c)}`)
+    await frames(view, 25)
+    c = view.spot.crop
+    assert.ok(Math.abs(middle(c)[0] - 700) < 1 && within(c, 700, 240) && c.y === first.y, `there – moved sideways only, as it went out sideways: ${JSON.stringify(c)}`)
+    assert.deepEqual([c.w, c.h], [first.w, first.h], 'the same size')
+    const there = { ...c }
+    for (let i = 0; i < 6; i++) {
+      view.pointer('anna', 0.7 + (i % 2 ? 0.1 : -0.1), 0.4 + (i % 2 ? 0.01 : 0))
+      await frames(view, 3)
     }
-    assert.deepEqual(view.activePointers().map((p) => p.x), [0.4], 'Ben no longer followed')
-    await frames(view)
-    ;[x, y] = middle(view.spot.crop)
-    assert.ok(Math.abs(x - 0.4) < 0.02 && Math.abs(y - 0.4) < 0.02 && Math.abs(view.spot.crop.w - first.w) < 3, JSON.stringify(view.spot.crop))
+    assert.deepEqual(view.spot.crop, there, 'still while it moves about inside')
 
+    // Ben moves, too, while Anna moves on: still Anna followed, at the same size
+    for (let i = 0; i < 5; i++) {
+      view.pointer('anna', 0.7 - (i + 1) * 0.012, 0.4)
+      view.pointer('ben', 0.05 + i * 0.02, 0.9)
+      await frames(view, 3)
+    }
+    assert.deepEqual(view.spot.crop, there)
+    assert.equal(view.spot.follow.lead, 'anna')
+    // Anna rests, Ben goes on: then Ben is followed
+    for (let i = 0; i < 20; i++) {
+      view.pointer('ben', 0.15 + i * 0.002, 0.9 - i * 0.01)
+      await frames(view, 2)
+    }
+    assert.equal(view.spot.follow.lead, 'ben')
+    await frames(view, 25)
+    c = view.spot.crop
+    assert.ok(within(c, 188, 426), `Ben inside: ${JSON.stringify(c)}`)
+    assert.deepEqual([c.w, c.h], [first.w, first.h], 'not larger for two')
+
+    // resting pointers fade and go
+    await wait(2100)
+    assert.equal(view.activePointers().length, 0)
     // a pointer that left the picture: gone at once
+    view.pointer('anna', 0.5, 0.5)
     view.hidePointer('anna')
     assert.equal(view.activePointers().length, 0)
   } finally {
     view.destroy()
   }
-})
-
-test('the part holding the pointers: in the window shape, at the picture\'s edge within it, never smaller than at first', () => {
-  const base = { w: 400, h: 250 }
-  const one = span(image, [{ x: 0.99, y: 0.99 }], base)
-  assert.deepEqual([one.w, one.h], [400, 250])
-  assert.ok(Math.abs(one.x + one.w - 1000) < 1e-9 && Math.abs(one.y + one.h - 600) < 1e-9)
-  const all = span(image, [{ x: 0, y: 0 }, { x: 1, y: 1 }], base)
-  assert.ok(all.w <= 1000 && all.h <= 600 && Math.abs(all.w / all.h - 640 / 400) < 1e-9)
 })
 
 test('the part shown: around the stroke, in the window shape, within the picture', () => {

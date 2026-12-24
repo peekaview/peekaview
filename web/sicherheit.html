@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sicherheit – PeekaView</title>
+  <link rel="icon" type="image/png" href="room-icon.png">
   <link rel="stylesheet" href="fixed-rooms.css">
   <link rel="stylesheet" href="legal.css">
 </head>
@@ -23,7 +24,7 @@
     <ul>
       <li><strong>Ansehen:</strong> Die anderen sehen nur zu.</li>
       <li><strong>Zeigen:</strong> Sie können zusätzlich mit ihrem Mauszeiger zeigen und malen.</li>
-      <li><strong>Steuern:</strong> Sie können Maus und Tastatur benutzen. Teilst du ein einzelnes Fenster, kommen ihre Eingaben nur in diesem Fenster an – und nur dort, wo es nicht von einem anderen Fenster verdeckt ist.</li>
+      <li><strong>Steuern:</strong> Sie können Maus und Tastatur benutzen. Teilst du ein einzelnes Fenster, kommen ihre Eingaben nur in diesem Fenster an – und nur dort, wo es nicht von einem anderen Fenster verdeckt ist. Liegt deine PeekaView-Leiste im geteilten Bereich, können sie auch sie bedienen – also z. B. die Freigabe beenden oder jemanden hereinlassen. Das PeekaView-Fenster selbst bleibt für sie unsichtbar und gesperrt.</li>
     </ul>
     <p>Ein roter Rahmen zeigt dir immer, was gerade geteilt wird. Mit „Beenden“ ist die Freigabe sofort vorbei.</p>
   </section>
@@ -35,6 +36,7 @@
       <li>Der Schlüssel des Raums steht nur im Link, hinter dem „#“. Diesen Teil schickt der Browser nie an einen Server – kein Server kennt den Schlüssel.</li>
       <li>Die Geräte finden sich über öffentliche Nostr-Relays. Diese Nachrichten sind mit AES-256 verschlüsselt. Die Relays sehen nur IP-Adressen und Zeitpunkte – keine Namen, keine Inhalte.</li>
       <li>Jede Nachricht ist digital signiert. Wer nur den Link kennt, kann sich weder als teilende Person ausgeben noch als jemand, den du schon hereingelassen hast.</li>
+      <li>Statt des Links geht auch ein <strong>Code aus zwei Wörtern</strong> (z. B. „Tiger Apfel“) – praktisch am Telefon. Der Code selbst wird nie verschickt: Beide Geräte machen daraus per Schlüsselaustausch (SPAKE2) einen starken Schlüssel, und nur damit kommt der Link an. Wer mithört, kann damit nichts anfangen; wer rät, hat pro Versuch genau einen Tipp, und PeekaView beantwortet höchstens 30 Versuche pro Minute. Der Code gilt nur, solange du teilst – und hereinlassen musst du trotzdem selbst.</li>
     </ul>
   </section>
 
@@ -67,8 +69,8 @@
   </ul>
 
   <h2>Sicherheitslücke gefunden?</h2>
-  <p>Bitte schreib uns an <!--email_off--><a href="mailto:info@limtec.de">info@limtec.de</a><!--/email_off-->. Wir kümmern uns schnell darum.</p>
+  <p>Bitte schreib uns an <!--email_off--><a href="mailto:info@in42.ai">info@in42.ai</a><!--/email_off-->. Wir kümmern uns schnell darum.</p>
 </main>
-<footer class="pv-footer"><a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a><a href="sicherheit.html" aria-current="page">Sicherheit</a></footer>
+<footer class="pv-footer"><a href="preise.html">Preise</a><a href="warum.html">Über PeekaView</a><a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a><a href="sicherheit.html" aria-current="page">Sicherheit</a><span class="pv-footer-owner">© 2026 in42 GmbH</span></footer>
 </body>
 </html>

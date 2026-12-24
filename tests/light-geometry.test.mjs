@@ -88,3 +88,47 @@ test('placeWindow: moved and sized – on Firefox\'s second screen only sized, w
   placeWindow(fake(second, 4500, 600), { left: 3000, top: 200, width: 1100, height: 1200 })
   assert.deepEqual(calls.splice(0), [['size', 612, 832]])
 })
+
+test('calmFollow: one pointer, the same size; still in the middle 90 % and while it trembles; past it a new part with the pointer in its middle', async () => {
+  const { calmFollow } = await import('../web/light-geometry.js')
+  const opts = { width: 1000, height: 600 }
+  const cur = { x: 100, y: 100, w: 400, h: 250 }
+  const state = {}
+  const step = (points, ms = 16) => calmFollow(state, cur, points, ms, opts)
+  // inside the middle 90 % (120..480, 112.5..337.5): still
+  assert.deepEqual(step([{ id: 'a', x: 125, y: 225 }]), cur)
+  assert.deepEqual(step([{ id: 'a', x: 475, y: 120 }]), cur)
+  // past it: a new part, the pointer in its middle on that side – the size kept
+  let g = step([{ id: 'a', x: 490, y: 225 }])
+  assert.deepEqual(g, { x: 290, y: 100, w: 400, h: 250 })
+  // and still there again – also trembling, also resting
+  for (let t = 0; t < 3000; t += 100) assert.deepEqual(step([{ id: 'a', x: 490 + (t % 200 ? 3 : -3), y: 226 }], 100), g)
+  // at the picture's edge: within it
+  g = step([{ id: 'a', x: 990, y: 590 }])
+  assert.deepEqual(g, { x: 600, y: 350, w: 400, h: 250 })
+
+  // a second pointer moving while the first one moves, too: still the first one followed
+  const s2 = {}
+  const cur2 = { x: 300, y: 175, w: 400, h: 250 }
+  let h = calmFollow(s2, cur2, [{ id: 'a', x: 500, y: 300 }], 16, opts)
+  for (let i = 0; i < 5; i++) h = calmFollow(s2, cur2, [{ id: 'a', x: 600 + i * 30, y: 300 }, { id: 'b', x: 50 + i * 10, y: 50 }], 100, opts)
+  assert.equal(s2.lead, 'a')
+  assert.ok(h.x > 300, 'on with a')
+  // the first resting: the other one, moving, taken over
+  for (let i = 0; i < 12; i++) h = calmFollow(s2, cur2, [{ id: 'a', x: 720, y: 300 }, { id: 'b', x: 100 + i * 10, y: 50 + i * 5 }], 100, opts)
+  assert.equal(s2.lead, 'b')
+  assert.ok(h.x < 300 && h.w === 400, 'b inside, never larger or smaller')
+})
+
+test('softMove: eased in and out to the new part, anew when it changes', async () => {
+  const { softMove } = await import('../web/light-geometry.js')
+  const anim = {}
+  const a = { x: 0, y: 0, w: 100, h: 50 }
+  const b = { x: 300, y: 0, w: 100, h: 50 }
+  assert.deepEqual(softMove(anim, a, b, 0, 1000), a)
+  assert.ok(softMove(anim, a, b, 100, 1000).x < 3, 'slow at first')
+  assert.equal(softMove(anim, a, b, 500, 1000).x, 150)
+  assert.ok(softMove(anim, a, b, 900, 1000).x > 297, 'slow at the end')
+  assert.deepEqual(softMove(anim, a, b, 1000, 1000), b)
+  assert.equal(anim.done, true)
+})

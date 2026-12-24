@@ -13,8 +13,8 @@
       <i id="live-dot" class="dot" title="Freigabe läuft"></i>
 
       <div id="bar-live" class="group">
-        <button id="code-btn" class="chip" title="Link zum Zuschauen kopieren">
-          <i class="dot"></i><span id="code">Link kopieren</span><i data-icon="link"></i>
+        <button id="invite-btn" class="chip" title="Teilnehmer einladen – mit Link oder Codewort" aria-expanded="false" aria-controls="invite-card">
+          <i data-icon="plus"></i><span>Einladen</span>
         </button>
         <button id="switch-btn" class="icon-btn" title="Andere Fenster oder anderen Bildschirm teilen" data-icon="switch"></button>
         <span class="sep"></span>
@@ -36,10 +36,25 @@
 
     <div id="requests" class="requests" hidden></div>
 
+    <!-- how others get in: the link to send, or the code word to read out on the phone -->
+    <div id="invite-card" class="invite-card glass" role="dialog" aria-label="Teilnehmer einladen" hidden>
+      <div class="invite-head"><strong>Teilnehmer einladen</strong><button id="invite-close" class="icon-btn" title="Schließen" data-icon="close"></button></div>
+      <section>
+        <span class="invite-label">Link verschicken</span>
+        <div class="invite-link"><span id="invite-url"></span><button id="invite-copy" class="pill secondary">Kopieren</button></div>
+        <p id="invite-validity"></p>
+      </section>
+      <section id="invite-code" hidden>
+        <span class="invite-label">Oder am Telefon das Codewort sagen</span>
+        <strong id="invite-words"></strong>
+        <p>Die Person gibt es auf <b>peekaview.de</b> ein.</p>
+      </section>
+    </div>
+
     <!-- right after the start: what to do next, until somebody knocks -->
     <div id="guide" class="guide glass" hidden>
       <ol>
-        <li><b>Link verschicken:</b> <span id="guide-copied">Er ist schon kopiert.</span> In E-Mail oder Chat einfügen <kbd id="paste-key">⌘V</kbd> und abschicken. <span id="guide-validity"></span></li>
+        <li><b>Link verschicken:</b> <span id="guide-copied">Er ist schon kopiert.</span> In E-Mail oder Chat einfügen <kbd id="paste-key">⌘V</kbd> und abschicken. <span id="guide-validity"></span><span id="guide-code" hidden><br>Am Telefon? Sag einfach <b id="guide-code-words"></b> – das gibt die Person auf peekaview.de ein.</span></li>
         <li><b>Warten:</b> Öffnet jemand den Link, klingelt es hier.</li>
         <li><b>„Zulassen“ klicken</b> – dann sieht die Person deinen Bildschirm.</li>
       </ol>

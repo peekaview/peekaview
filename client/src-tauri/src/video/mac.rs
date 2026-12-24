@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use super::{
     output_size, packet,
     vt::{RetainedBuffer, VtEncoder},
-    Source, FPS, KEY_GAP,
+    Pacer, Source, FPS, KEY_GAP,
 };
 use super::StreamCtl;
 use crate::guard::Rect;
@@ -36,6 +36,8 @@ struct EncState {
     submitted: Arc<Mutex<std::collections::VecDeque<Instant>>>,
     /// fingerprint of the last picture
     fingerprint: Option<u64>,
+    /// when to encode: at the frame rate the network allows, then the still picture sharpened
+    pacer: Pacer,
 }
 
 impl EncState {
@@ -63,7 +65,7 @@ impl EncState {
             return;
         }
         // what the viewers' network takes
-        encoder.set_bitrate(self.shared.target_bitrate(w, h));
+        encoder.set_rate(self.shared.target_bitrate(w, h), self.shared.frame_rate());
         self.shared.bitrate.store(encoder.bitrate, Ordering::Relaxed);
         if self.last_key.elapsed() >= KEY_GAP && self.shared.need_key.swap(false, Ordering::Relaxed) {
             key = true;
@@ -79,6 +81,7 @@ impl EncState {
             self.last_key = Instant::now();
         }
         self.last_frame = Instant::now();
+        self.pacer.encoded(self.last_frame, self.shared.frame_interval());
     }
 }
 
@@ -102,7 +105,9 @@ impl SCStreamOutputTrait for Handler {
         let unchanged = fingerprint.is_some() && fingerprint == state.fingerprint && state.last.is_some();
         state.fingerprint = fingerprint;
         state.last = Some(unsafe { RetainedBuffer::new(pb) });
-        if !unchanged {
+        // (a change sooner than the network's frame gap waits in `last` for `tick`)
+        let interval = state.shared.frame_interval();
+        if !unchanged && state.pacer.changed(Instant::now(), interval) {
             state.encode(pb, false);
         }
     }
@@ -125,6 +130,8 @@ struct WindowArea {
     crop: Rect,
     /// other windows of the app, left out of the picture
     excepted: Vec<u32>,
+    /// PeekaView's toolbar is in the picture (it comes up only after the capture started)
+    toolbar: bool,
     checked: Instant,
 }
 
@@ -134,13 +141,17 @@ fn display_rect(d: &SCDisplay) -> Rect {
 }
 
 /// Filter for a window: the display under its centre, only the window's app on it – without the
-/// app's other windows (`guard::foreign_windows_of_app`).
+/// app's other windows (`guard::foreign_windows_of_app`) – and PeekaView's toolbar where it lies
+/// over the window (viewers may use it, marked as the presenter's).
 fn window_filter(id: u32, rect: Rect, excepted: &[u32]) -> Result<(SCContentFilter, Rect), String> {
     let content = SCShareableContent::get().map_err(|e| e.to_string())?;
     let all = content.windows();
     let window = all.iter().find(|w| w.window_id() == id).ok_or("Fenster nicht gefunden")?;
     let except: Vec<&SCWindow> = all.iter().filter(|w| excepted.contains(&w.window_id())).collect();
     let app = window.owning_application().ok_or("Anwendung des Fensters nicht gefunden")?;
+    let me = std::process::id() as i32;
+    let toolbar = all.iter().find(|w| crate::guard::is_toolbar(w.window_id())).and_then(|w| w.owning_application()).filter(|a| a.process_id() == me);
+    let apps: Vec<&_> = std::iter::once(&app).chain(toolbar.as_ref()).collect();
     let (cx, cy) = (rect.x + rect.w / 2, rect.y + rect.h / 2);
     let displays = content.displays();
     let display = displays
@@ -148,8 +159,12 @@ fn window_filter(id: u32, rect: Rect, excepted: &[u32]) -> Result<(SCContentFilt
         .find(|d| display_rect(d).contains(cx, cy))
         .or(displays.first())
         .ok_or("Bildschirm nicht gefunden")?;
-    let filter = SCContentFilter::create().with_display(display).with_including_applications(&[&app], &except).build().map_err(|e| e.to_string())?;
+    let filter = SCContentFilter::create().with_display(display).with_including_applications(&apps, &except).build().map_err(|e| e.to_string())?;
     Ok((filter, display_rect(display)))
+}
+
+fn toolbar_known() -> bool {
+    crate::guard::TOOLBAR.lock().unwrap().0.is_some()
 }
 
 /// The window's area relative to its display (points).
@@ -189,12 +204,13 @@ impl Video {
             Source::Screen(m) => {
                 let id = m.id().map_err(|e| e.to_string())?;
                 let display = content.displays().into_iter().find(|d| d.display_id() == id).ok_or("Bildschirm nicht gefunden")?;
-                // never show our own windows (controls, overlay)
+                // never show our own windows (PeekaView window, overlay) – the toolbar aside: viewers
+                // may use it, marked as the presenter's
                 let me = std::process::id() as i32;
                 let own: Vec<SCWindow> = content
                     .windows()
                     .into_iter()
-                    .filter(|w| w.owning_application().is_some_and(|a| a.process_id() == me))
+                    .filter(|w| w.owning_application().is_some_and(|a| a.process_id() == me) && !crate::guard::is_toolbar(w.window_id()))
                     .collect();
                 SCContentFilter::create()
                     .with_display(&display)
@@ -205,7 +221,7 @@ impl Video {
                 let id = w.id().map_err(|e| e.to_string())?;
                 let excepted = crate::guard::foreign_windows_of_app(id);
                 let (filter, display) = window_filter(id, rect, &excepted)?;
-                area = Some(WindowArea { id, display, crop: crop(rect, display), excepted, checked: Instant::now() });
+                area = Some(WindowArea { id, display, crop: crop(rect, display), excepted, toolbar: toolbar_known(), checked: Instant::now() });
                 Ok(filter)
             }
         }
@@ -222,6 +238,7 @@ impl Video {
             shared: shared.clone(),
             submitted: Arc::default(),
             fingerprint: None,
+            pacer: Pacer::default(),
         }));
         let mut stream = SCStream::new(&filter, &config(size, area.as_ref().map(|a| a.crop))?).map_err(err)?;
         stream.add_output_handler(Handler(state.clone()), SCStreamOutputType::Screen).map_err(err)?;
@@ -269,23 +286,36 @@ impl Video {
         if let Some(area) = self.window.as_mut().filter(|a| a.checked.elapsed() > Duration::from_secs(2)) {
             area.checked = Instant::now();
             let excepted = crate::guard::foreign_windows_of_app(area.id);
-            if excepted != area.excepted {
+            let toolbar = toolbar_known();
+            if excepted != area.excepted || toolbar != area.toolbar {
                 let rect = Rect { x: area.display.x + area.crop.x, y: area.display.y + area.crop.y, w: area.crop.w, h: area.crop.h };
                 if let Ok((filter, _)) = window_filter(area.id, rect, &excepted) {
                     if self.stream.update_content_filter(&filter).is_ok() {
                         area.excepted = excepted;
+                        area.toolbar = toolbar;
                     }
                 }
             }
         }
         let mut state = self.state.lock().unwrap();
         let shared = state.shared.clone();
+        if state.encoder.as_ref().is_some_and(|e| e.take_left_out()) {
+            state.pacer.left_out();
+            // (no result comes for it: the times of the frames on their way no longer match)
+            state.submitted.lock().unwrap().clear();
+        }
         if shared.need_key.load(Ordering::Relaxed)
             && state.last_frame.elapsed() > Duration::from_millis(150)
             && state.last_key.elapsed() >= KEY_GAP
         {
             if let Some(buf) = state.last.take() {
                 state.encode(buf.as_ptr(), true);
+                state.last = Some(buf);
+            }
+        } else if !crate::guard::OVERVIEW_ACTIVE.load(Ordering::Relaxed) && state.pacer.due(Instant::now(), shared.frame_interval()) {
+            // a change held back for the network, or the still picture once more to sharpen it
+            if let Some(buf) = state.last.take() {
+                state.encode(buf.as_ptr(), false);
                 state.last = Some(buf);
             }
         } else if state.last_frame.elapsed() >= HEARTBEAT && !crate::guard::OVERVIEW_ACTIVE.load(Ordering::Relaxed) {

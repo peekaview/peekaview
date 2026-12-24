@@ -97,13 +97,15 @@ impl Stream {
     }
 
     /// The covered parts for the viewers: [x, y, w, h, own] – normalized to the window (0..1),
-    /// own = 1 for one of PeekaView's own windows.
+    /// own = 1 for one of PeekaView's own windows, 2 for the toolbar where it is in the picture (a
+    /// shared screen; on macOS also over a shared window) – usable, viewers see it marked as the
+    /// presenter's.
     pub fn cover(&self) -> Vec<[f64; 5]> {
         self.covers
             .iter()
             .map(|c| {
                 let [x, y, w, h] = c.rect.within(&self.rect);
-                [x, y, w, h, if c.own { 1.0 } else { 0.0 }]
+                [x, y, w, h, if c.open { 2.0 } else if c.own { 1.0 } else { 0.0 }]
             })
             .collect()
     }
@@ -130,6 +132,8 @@ pub struct Shared {
     /// a remote session in a permanent room: viewers may start its applications
     pub remote: Option<Room>,
     pub fixed_call: Option<String>,
+    /// a viewer unlocked the presenter's screen: it is locked again when the share ends
+    pub unlocked: AtomicBool,
 }
 
 impl Shared {
@@ -385,6 +389,7 @@ pub async fn start(app: AppHandle, mut opts: StartOptions) -> Result<Value, Stri
         secret: secret.clone(),
         remote: opts.remote.clone(),
         fixed_call: opts.fixed_call.clone(),
+        unlocked: AtomicBool::new(false),
     });
 
     let mut videos = Vec::new();
@@ -397,7 +402,8 @@ pub async fn start(app: AppHandle, mut opts: StartOptions) -> Result<Value, Stri
     let ctrl = control::spawn(shared.clone());
     let host_color = opts.color.clone().unwrap_or_else(|| "#ffffff".into());
     let hub = Hub::start(app.clone(), shared.clone(), ctrl.clone(), &secret, signing_key, &relays, ice.clone(), (opts.name.clone(), host_color), out_rx, frame_rx, {
-        let mut admission = Admission::new(crate::rooms::by_secret(&app, &secret).and_then(|r| r.pin), opts.admitted.clone());
+        let room = crate::rooms::by_secret(&app, &secret);
+        let mut admission = Admission::new(room.as_ref().and_then(|r| r.pin.clone()), opts.admitted.clone()).for_room(room.as_ref().map(|r| r.id.as_str()));
         admission.allow_devices(call_devices);
         admission
     });
@@ -620,6 +626,10 @@ pub fn highlight(app: &AppHandle, ids: &[String]) {
     if app.state::<SessionState>().0.lock().unwrap().is_some() {
         return;
     }
+    // only while the PeekaView window is up: a hidden one still believes it has the focus (hiding
+    // fires no blur) – after "Beenden" the picker came back hidden and framed the windows just
+    // shared again, as if the share were still running
+    let ids = if app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)) { ids } else { &[] };
     let streams: Vec<Stream> = ids.iter().take(MAX_STREAMS).enumerate().filter_map(|(i, id)| open_stream(id, i as u8).ok()).collect();
     for s in &streams {
         if create_overlay(app, s.slot).is_ok() {
@@ -644,6 +654,11 @@ pub fn stop(app: &AppHandle, reason: Option<&str>, forget: bool) {
         resume::clear(app);
     }
     let Some(session) = app.state::<SessionState>().0.lock().unwrap().take() else { return };
+    // Whoever ends it, and also before a restart: a screen that a viewer unlocked is not left
+    // open. Viewers can end the share themselves (the toolbar is theirs to use).
+    if session.shared.unlocked.load(Ordering::Relaxed) {
+        crate::lock::lock();
+    }
     if let Some(rec) = session.shared.recorder.lock().unwrap().take() {
         let app = app.clone();
         std::thread::spawn(move || {
@@ -674,6 +689,7 @@ pub fn stop(app: &AppHandle, reason: Option<&str>, forget: bool) {
     if let Some(toolbar) = app.get_webview_window("toolbar") {
         let _ = toolbar.destroy();
     }
+    *crate::guard::TOOLBAR.lock().unwrap() = (None, None);
     announce_requests(app);
     // permanent rooms with remote access wait again
     lobby::sync(app, false);
@@ -781,11 +797,45 @@ fn create_overlay(app: &AppHandle, slot: u8) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Shows a window without activating it. On Windows, tao shows a window with SW_SHOW once it
+/// was visible before – that takes the focus, even for `focusable(false)` windows: the picker lost
+/// it to the red frames, hid them on blur, got it back, showed them again … (flicker, no typing).
+/// Windows: posted to the window's thread, so a busy UI thread cannot block the caller.
+pub fn show_inactive(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_SHOWNOACTIVATE};
+        unsafe { ShowWindowAsync(hwnd.0 as _, SW_SHOWNOACTIVATE) };
+        return;
+    }
+    let _ = window.show();
+}
+
+/// Hides a window shown with `show_inactive` (Windows: tao does not know it is visible, so its
+/// own `hide` would do nothing).
+fn hide_inactive(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_HIDE};
+        unsafe { ShowWindowAsync(hwnd.0 as _, SW_HIDE) };
+        return;
+    }
+    let _ = window.hide();
+}
+
+/// The capture of a share has ended: its frames go – unless a new share already runs. (A frame
+/// placed by the capture right while the share was stopped would stay otherwise.)
+pub fn capture_ended(app: &AppHandle) {
+    if app.state::<SessionState>().0.lock().unwrap().is_none() {
+        hide_overlays(app, &[]);
+    }
+}
+
 /// Hides the overlays of windows that are not (or no longer) shared.
 fn hide_overlays(app: &AppHandle, keep: &[Stream]) {
     for (label, window) in app.webview_windows() {
         if label.starts_with("overlay-") && !keep.iter().any(|s| overlay_label(s.slot) == label) {
-            let _ = window.hide();
+            hide_inactive(&window);
         }
     }
 }
@@ -803,7 +853,7 @@ pub fn place_overlay(app: &AppHandle, slot: u8, rect: Rect, visible: bool) {
     }
     let Some(overlay) = app.get_webview_window(&overlay_label(slot)) else { return };
     if !visible || rect.w <= 0 || rect.h <= 0 {
-        let _ = overlay.hide();
+        hide_inactive(&overlay);
         return;
     }
     // Overlay coordinates use the same space as xcap / enigo: points on macOS, pixels elsewhere.
@@ -819,12 +869,12 @@ pub fn place_overlay(app: &AppHandle, slot: u8, rect: Rect, visible: bool) {
         let _ = overlay.set_size(tauri::PhysicalSize::new(rect.w as u32, rect.h as u32));
         let _ = overlay.set_position(tauri::PhysicalPosition::new(rect.x, rect.y));
     }
-    let _ = overlay.show();
+    show_inactive(&overlay);
 }
 
 pub fn hide_overlay(app: &AppHandle, slot: u8) {
     if let Some(overlay) = app.get_webview_window(&overlay_label(slot)) {
-        let _ = overlay.hide();
+        hide_inactive(&overlay);
     }
 }
 

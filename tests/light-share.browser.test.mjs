@@ -20,13 +20,13 @@ test('sharing from the browser (as in Firefox): limits said, viewers let in, the
   const tab = (id) => browser('tab', id)
   const tabs = async () => browser('tab', 'list')
   try {
-    // offered on the start page – with its limits, secondary to the desktop app
+    // offered first on the start page's "Teilen", on a page of its own; the desktop app below it, for remote control
     await browser('open', base + '/')
     await browser('set', 'viewport', '1280', '900')
-    await browser('wait', '#light-offer')
-    assert.match(await evaluate("document.querySelector('#light-offer').textContent"), /einfache Variante, ohne Steuern/)
-    assert.equal(await evaluate("document.querySelector('#light-offer').previousElementSibling.classList.contains('pv-download')"), true, 'below the desktop download')
-    assert.equal(await evaluate("new URL(document.querySelector('#light-offer a').href).pathname"), '/share.html')
+    await browser('click', '[data-home="share"]')
+    await browser('wait', '#share-browser')
+    assert.equal(await evaluate("!!(document.querySelector('#share-browser').compareDocumentPosition(document.querySelector('#desktop-download')) & Node.DOCUMENT_POSITION_FOLLOWING)"), true, 'the desktop download below it')
+    assert.equal(await evaluate("new URL(document.querySelector('#share-browser').href).pathname"), '/share')
     // as in Firefox: no Picture-in-Picture window a page can open
     await browser('open', base + '/share.html?browser=firefox')
     await browser('wait', '#start')
@@ -172,6 +172,35 @@ test('sharing from the browser (as in Firefox): limits said, viewers let in, the
     await tab('t4')
     await waitFor("document.querySelector('.pv-notice-text').textContent.includes('abgelehnt')")
 
+    // a viewer whose browser is closed, without a word (no "bye", nothing closed by the page): gone
+    // from the list and the title in a few seconds
+    await browser('tab', 'new', `${base}/?name=Cara#${room}`)
+    await tab('t1')
+    await browser('wait', '#requests [data-allow]')
+    await browser('click', '#requests [data-allow]')
+    await waitFor("document.querySelector('#viewers').innerText.includes('Cara')")
+    await tab('t5')
+    await waitFor("document.querySelector('video')?.videoWidth > 0")
+    await evaluate("WebSocket.prototype.send = () => {}; RTCPeerConnection.prototype.close = () => {}; RTCDataChannel.prototype.close = () => {}; true")
+    await browser('tab', 'close', 't5')
+    await tab('t1')
+    const t0 = Date.now()
+    await waitFor("!document.querySelector('#viewers').innerText.includes('Cara') && pvLight.host.viewerList.every((v) => v.name !== 'Cara')")
+    assert.ok(Date.now() - t0 < 12000, `gone after ${Date.now() - t0} ms`)
+    assert.match(await evaluate("document.querySelector('#viewers').innerText"), /Anna/)
+
+    // two words for the phone: typed on the start page, they bring this very link
+    await tab('t1')
+    await waitFor("!document.querySelector('#word-code').hidden")
+    const code = await evaluate("document.querySelector('#word-code-words').textContent")
+    assert.match(code, /^[A-Z][a-z]+ [A-Z][a-z]+$/)
+    await browser('tab', 'new', '--label', 'code', `${base}/`)
+    await browser('wait', '#share-url')
+    await browser('fill', '#share-url', code.toLowerCase().replace(' ', '-'))
+    await browser('press', 'Enter')
+    await waitFor(`location.hash === '#${room}'`)
+    await browser('tab', 'close', 'code')
+
     // stopping ends it everywhere: the helper closes, the viewer waits for the next share
     await tab('t1')
     await browser('click', '#stop')
@@ -241,7 +270,8 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
     await evaluate("localStorage.setItem('qaFirefox', '1'); true")
     await browser('open', base + '/share.html')
     await browser('set', 'viewport', '1280', '1000')
-    assert.match(await evaluate("document.querySelector('#start-hint').textContent"), /„Gesamter Bildschirm“[\s\S]*suchst du hier aus/)
+    // (what to pick is said beside the browser's dialog – no line under the button)
+    assert.equal(await evaluate("document.querySelector('#start-hint').hidden"), true)
     await evaluate("document.querySelector('#name').value='Patrick';true")
     const win = await evaluate('qaWindowAt')
     // the screen is picked in the tab's click, checked there and handed to the small window; the
@@ -319,6 +349,14 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
     const video = await evaluate("[document.querySelector('video').videoWidth, document.querySelector('video').videoHeight]")
     assert.ok(Math.abs(video[0] - win.width) <= 4 && Math.abs(video[1] - win.height) <= 4, `${video}`)
     assert.equal(await evaluate("document.querySelector('.pv-title').textContent"), 'Fenster')
+    // the small window shows, live, what goes out (the very picture: from the canvas cut out) – or,
+    // lying over the shared window, a note to move it aside
+    await tab(P)
+    await evaluate(`Object.defineProperties(window, { screenX: { get: () => ${win.x + win.width + 400}, configurable: true }, screenY: { get: () => ${win.y}, configurable: true } }); true`)
+    await waitFor("(()=>{const c=document.querySelector('#live-canvas');if(document.querySelector('#live-view').hidden||c.hidden)return false;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let s=0;for(let i=0;i<d.length;i+=16)s+=d[i]+d[i+1]+d[i+2];return s>0&&Math.abs(c.width/c.height-" + win.width / win.height + ")<0.02})()")
+    await evaluate(`Object.defineProperties(window, { screenX: { get: () => ${win.x + 20}, configurable: true }, screenY: { get: () => ${win.y + 20}, configurable: true } }); true`)
+    await waitFor("!document.querySelector('#live-note').hidden && document.querySelector('#live-canvas').hidden")
+    await tab(V)
 
     // a stroke: its place on the screen is the window's – no search
     await browser('click', '.pv-dock [data-tool=draw]')
@@ -359,10 +397,15 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
       throw new Error(`${e.message}\n${JSON.stringify(await evaluate('({crop: pvLight.crop, tracked: pvLight.tracked, picture: pvLight.lastReveal?.capture?.picture, at: pvLight.lastReveal?.at, now: Date.now()})'))}`)
     })
     const there = await evaluate('pvLight.lastReveal.capture.picture')
-    // a notification – its click brings the small window with the drawing to the front
+    // not in front: it does not jump (it would land behind the other programs) – a preview in the
+    // small window instead, with "Am Fenster zeigen" (no "Groß anzeigen": it cannot lie over everything)
+    await waitFor("document.body.classList.contains('pip-spotting') && !document.querySelector('#pip-spot').hidden")
+    assert.equal(await evaluate("!document.body.classList.contains('spotting') && document.querySelector('#spot').contentWindow.pvHelper.state !== 'focus' && document.querySelector('#pip-look').hidden && !document.querySelector('#pip-jump').hidden"), true)
+    // … and a notification – its click brings the small window with the drawing to the front, at its place
     assert.deepEqual(await evaluate('qaNotes.map((n) => n.title)'), ['Anna hat etwas gemalt'])
     await evaluate('delete document.hasFocus; qaNotes[0].onclick(); true')
     await waitFor("document.body.classList.contains('spotting') && document.querySelector('#spot').contentWindow.pvHelper.state === 'focus'")
+    assert.equal(await evaluate("document.body.classList.contains('pip-spotting')"), false, 'the preview made room')
     // (the move was noticed – in the video's way, pictures held back until it was found, or by the
     // search itself first: on a canvas only every third picture is checked)
     assert.ok((await evaluate('pvLight.frames')).held > still.held || (await evaluate('pvLight.tracked?.how')) !== 'nicht gefunden', 'noticed')
@@ -371,9 +414,44 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
     const after = await evaluate('pvLight.host.size')
     assert.ok(Math.abs(after.width - size.width) <= 2 && Math.abs(after.height - size.height) <= 2, JSON.stringify(after))
 
+    // "Am Fenster zeigen" by itself: a drawing while the presenter works elsewhere waits as a preview –
+    // the PeekaView tab brought to the front, the small window comes before it and goes there
+    const drawHere = async (x, y) => {
+      await tab(V)
+      await browser('mouse', 'move', String(Math.round(r.l + r.w * x)), String(Math.round(r.t + r.h * y)))
+      await browser('mouse', 'down')
+      await browser('mouse', 'move', String(Math.round(r.l + r.w * (x + 0.05))), String(Math.round(r.t + r.h * (y + 0.04))))
+      await browser('mouse', 'up')
+      await tab(P)
+    }
+    await waitFor("!document.body.classList.contains('spotting') && !pvLight.frames.paused")
+    await evaluate('window.qaFocused = 0; window.qaFocus = window.focus; window.focus = () => { qaFocused++ }; document.hasFocus = () => false; true')
+    await onScreen('document.hasFocus = () => false; true')
+    await drawHere(0.5, 0.3)
+    await waitFor("document.body.classList.contains('pip-spotting') && !document.querySelector('#pip-spot').hidden")
+    assert.equal(await evaluate("!document.body.classList.contains('spotting') && document.querySelector('#spot').contentWindow.pvHelper.state !== 'focus'"), true, 'not in front: a preview only')
+    await onScreen("delete document.hasFocus; window.dispatchEvent(new Event('focus')); true")
+    await waitFor("document.body.classList.contains('spotting') && document.querySelector('#spot').contentWindow.pvHelper.state === 'focus'").catch(async (e) => {
+      throw new Error(`${e.message}\n${JSON.stringify(await evaluate("({qaFocused, spotting: document.body.classList.contains('spotting'), pip: document.body.classList.contains('pip-spotting'), state: document.querySelector('#spot').contentWindow.pvHelper.state, at: pvLight.lastReveal?.at, now: Date.now(), opener: !!window.opener, openerUrl: window.opener?.location.href})"))}`)
+    })
+    assert.equal(await evaluate("!document.body.classList.contains('pip-spotting') && qaFocused > 0"), true, 'the preview made room, the small window in front')
+    // a drawing while the PeekaView tab is in front: there right away
+    await waitFor("!document.body.classList.contains('spotting') && !pvLight.frames.paused")
+    // (the tab in front: seen, too – the headless browser keeps it hidden behind the small window)
+    await onScreen("document.hasFocus = () => true; Object.defineProperty(document, 'hidden', { value: false, configurable: true }); true")
+    await evaluate('qaFocused = 0; true')
+    const atBefore = await evaluate('pvLight.lastReveal.at')
+    await drawHere(0.3, 0.5)
+    await waitFor("document.body.classList.contains('spotting') && document.querySelector('#spot').contentWindow.pvHelper.state === 'focus'").catch(async (e) => {
+      throw new Error(`${e.message}\n${atBefore}\n${JSON.stringify(await evaluate("({qaFocused, spotting: document.body.classList.contains('spotting'), pip: document.body.classList.contains('pip-spotting'), state: document.querySelector('#spot').contentWindow.pvHelper.state, at: pvLight.lastReveal?.at, now: Date.now(), openerFocus: window.opener.document.hasFocus()})"))}`)
+    })
+    assert.equal(await evaluate("!document.body.classList.contains('pip-spotting') && qaFocused > 0"), true)
+    await onScreen('delete document.hasFocus; delete document.hidden; true')
+    await evaluate('window.focus = qaFocus; delete document.hasFocus; true')
+
     // a small window that cannot be moved (Firefox on a second screen: its numbers counted from that
     // screen's corner): no 1:1 picture under it – that would be its own old picture – but the part
-    // around the drawing, fitted, the rest dimmed; it is never moved
+    // around the drawing, fitted (nothing dimmed); it is never moved
     await waitFor("!document.body.classList.contains('spotting') && !pvLight.frames.paused")
     await evaluate("for (const [k, v] of Object.entries({ left: screen.width, availLeft: 0 })) Object.defineProperty(screen, k, { value: v, configurable: true }); window.qaMoves = 0; window.qaMoveTo = window.moveTo; window.moveTo = () => qaMoves++; true")
     await tab(V)
@@ -383,17 +461,15 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
     await browser('mouse', 'up')
     await tab(P)
     await waitFor("document.body.classList.contains('spotting') && document.querySelector('#spot').contentWindow.pvHelper.state === 'focus'")
-    const zoomed = await evaluate("(()=>{const f=document.querySelector('#spot').contentWindow;const d=f.document;return {layout:f.pvHelper.layout,part:f.pvHelper.part,dim:!d.querySelector('#dim').hidden,backdrop:!d.querySelector('#backdrop').hidden,moves:qaMoves}})()")
+    const zoomed = await evaluate("(()=>{const f=document.querySelector('#spot').contentWindow;const d=f.document;return {layout:f.pvHelper.layout,part:f.pvHelper.part,dim:!!d.querySelector('#dim'),backdrop:!d.querySelector('#backdrop').hidden,moves:qaMoves}})()")
     assert.equal(zoomed.layout, 'zoom', JSON.stringify(zoomed))
-    assert.ok(zoomed.dim && !zoomed.backdrop && zoomed.moves === 0, JSON.stringify(zoomed))
+    assert.ok(!zoomed.dim && !zoomed.backdrop && zoomed.moves === 0, JSON.stringify(zoomed))
     assert.ok(zoomed.part.x < 0.25 && 0.25 < zoomed.part.x + zoomed.part.w && zoomed.part.y < 0.72 && 0.72 < zoomed.part.y + zoomed.part.h, `the drawing in the part shown: ${JSON.stringify(zoomed.part)}`)
-    // Anna moves her mouse: the part shown follows it softly, her pointer in its middle
+    // Anna moves her mouse far off: the part shown moves on, calmly, until her pointer is inside again
     await tab(V)
     await browser('mouse', 'move', String(Math.round(r.l + r.w * 0.75)), String(Math.round(r.t + r.h * 0.3)))
     await tab(P)
-    await waitFor("(()=>{const h=document.querySelector('#spot').contentWindow.pvHelper;return h.view && Math.abs(h.view.x - 0.75) < 0.03 && Math.abs(h.view.y - 0.3) < 0.03})()")
-    const followed = await evaluate("document.querySelector('#spot').contentWindow.pvHelper.part")
-    assert.ok(followed.x < 0.75 && 0.75 < followed.x + followed.w && followed.y < 0.3 && 0.3 < followed.y + followed.h, `the pointer in the part shown: ${JSON.stringify(followed)}`)
+    await waitFor("(()=>{const p=document.querySelector('#spot').contentWindow.pvHelper.part;return p.x + p.w * 0.12 < 0.75 && 0.75 < p.x + p.w * 0.88 && p.y + p.h * 0.12 < 0.3 && 0.3 < p.y + p.h * 0.88})()")
     await evaluate("document.querySelector('#spot').contentWindow.pvHelper.park(); delete screen.left; delete screen.availLeft; window.moveTo = qaMoveTo; true")
 
     // the window gone from the screen: viewers see its last picture blurred with a note, never what
@@ -437,9 +513,8 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
     // (once the small window shows its panel again)
     await waitFor("!document.body.classList.contains('spotting')")
     await waitFor('!pvLight.frames.paused')
-    // (under "Mehr" in the small window)
-    await browser('click', '#more')
-    await browser('click', '#repick')
+    // (in the small window: a link)
+    await browser('click', '#repick-link')
     await waitFor("!document.querySelector('#pick').hidden")
     await browser('click', '#pick-screen')
     await waitFor("!document.querySelector('#running').hidden && pvLight.host.surface === 'monitor'")
@@ -449,8 +524,12 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
 
     await tab(P)
     assert.equal(await evaluate('!!pvLight.host && pvLight.status().viewers.length'), 1)
-    await browser('click', '#stop')
-    await waitFor("!document.querySelector('#ended').hidden")
+    // stopped: the small window closes by itself – "Freigabe beendet" in the tab, to share again from there
+    await evaluate("setTimeout(() => document.querySelector('#stop').click(), 50); true")
+    await tab('t1')
+    await waitFor("!document.querySelector('#ended').hidden && document.querySelector('#elsewhere').hidden && !!document.querySelector('#again')")
+    await waitFor('1')
+    assert.doesNotMatch(await browser('tab', 'list'), /panel/)
   } finally {
     try {
       await browser('close')
@@ -499,6 +578,12 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
     let P = await idOf('about:blank')
     await tab(P)
     assert.equal(await evaluate("document.body.classList.contains('pip') && !!document.querySelector('#running #requests')"), true)
+    // "Link kopieren" there writes there – the window clicked in (another one's clipboard: Chrome
+    // refuses, or asks behind this window)
+    await evaluate("window.qaCopied = null; navigator.clipboard.writeText = (t) => { qaCopied = t; return Promise.resolve() }; true")
+    await browser('click', '#copy')
+    await waitFor('!!window.qaCopied')
+    assert.match(await evaluate('qaCopied'), /#[A-Za-z0-9_-]{22}\./)
 
     // let in from there
     const room = (await evaluate("document.querySelector('#link').value")).split('#')[1]
@@ -506,9 +591,21 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
     const V = await idOf('name=Anna')
     await tab(P)
     await browser('wait', '#requests [data-allow]')
+    // (the headless browser does not grow the window: scrolled into view above the footer)
+    await evaluate("document.querySelector('#requests [data-allow]').scrollIntoView({ block: 'center' }); true")
     await browser('click', '#requests [data-allow]')
     await tab(V)
     await waitFor("document.querySelector('video')?.videoWidth > 0")
+    // the always-on-top window shows, live, what goes out (above the footer) – where it does not lie
+    // over the shared window
+    const shared = { left: win.x, top: win.y, width: win.width, height: win.height }
+    const placePip = (left, top) => evaluate(`Object.defineProperties(window, { screenX: { get: () => ${left}, configurable: true }, screenY: { get: () => ${top}, configurable: true }, outerWidth: { get: () => 360, configurable: true }, outerHeight: { get: () => 420, configurable: true } }); true`)
+    await tab(P)
+    await placePip(Math.round(shared.left + shared.width + 400), Math.round(shared.top))
+    const lit = "(()=>{const c=document.querySelector('#live-canvas');if(document.querySelector('#live-view').hidden||c.hidden)return false;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let s=0;for(let i=0;i<d.length;i+=16)s+=d[i]+d[i+1]+d[i+2];return s>0})()"
+    await waitFor(lit)
+    assert.equal(await evaluate("document.querySelector('#live-view').compareDocumentPosition(document.querySelector('#run-footer')) & Node.DOCUMENT_POSITION_FOLLOWING ? true : false"), true)
+    await tab(V)
 
     // a stroke: a preview in the always-on-top window, in place of the controls (its size stays)
     await browser('click', '.pv-dock [data-tool=draw]')
@@ -522,14 +619,70 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
       await tab(P)
       await waitFor("!document.querySelector('#pip-spot').hidden && document.body.classList.contains('pip-spotting')")
     }
-    await stroke(0.3, 0.5)
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('#run-footer')).display"), 'none', 'the controls make room')
-    // Anna moves her mouse: the preview follows it right away, her pointer in its middle (within the picture)
-    await tab(V)
-    await browser('mouse', 'move', String(Math.round(r.l + r.w * 0.6)), String(Math.round(r.t + r.h * 0.45)))
+    // the window with the preview lying over the shared one: no new pictures meanwhile (viewers – and
+    // the preview itself – would see it); moved off it: going on
     await tab(P)
-    await waitFor("(()=>{const p=pvLight.preview;if(!p?.pointers.length)return false;const [x,y]=p.pointers[0];const want=(v,size,max)=>Math.max(0,Math.min(max-size,v*max-size/2));return Math.abs(p.crop.x-want(x,p.crop.w,p.image.width))<2&&Math.abs(p.crop.y-want(y,p.crop.h,p.image.height))<2})()")
-    assert.ok(Math.abs((await evaluate('pvLight.preview.pointers[0]'))[0] - 0.6) < 0.05)
+    await placePip(Math.round(shared.left + shared.width / 2), Math.round(shared.top + shared.height / 2))
+    // (lying over it, it does not show itself live: a note to move it aside)
+    await waitFor("!document.querySelector('#live-note').hidden && document.querySelector('#live-canvas').hidden")
+    // (the presenter in another program: none of its windows in front – nothing jumps to the spot, the
+    // preview only)
+    await evaluate('document.hasFocus = () => false; true')
+    await tab(S)
+    await evaluate('document.hasFocus = () => false; true')
+    await tab(P)
+    await stroke(0.2, 0.3)
+    await tab(S)
+    await waitFor('pvLight.frames.paused')
+    assert.equal(await evaluate("!document.body.classList.contains('spotting') && document.querySelector('#spot').contentWindow.pvHelper.state !== 'focus'"), true, 'the small window did not jump')
+    await evaluate('delete document.hasFocus; true')
+    await tab(P)
+    await evaluate('delete document.hasFocus; true')
+    await tab(S)
+    const held = await evaluate('pvLight.frames.pausedFrames')
+    await waitFor(`pvLight.frames.pausedFrames > ${held}`)
+    // (another stroke meanwhile: shown on the last picture without the window over it)
+    await evaluate('window.qaClean = pvLight.lastReveal.capture; window.qaAt = pvLight.lastReveal.at; true')
+    await stroke(0.25, 0.35)
+    await tab(S)
+    await waitFor('pvLight.lastReveal.at > qaAt')
+    assert.equal(await evaluate('pvLight.lastReveal.capture === qaClean && pvLight.frames.paused'), true)
+    await tab(P)
+    await placePip(Math.round(shared.left + shared.width + 400), Math.round(shared.top))
+    await tab(S)
+    await waitFor('!pvLight.frames.paused')
+    await tab(P)
+    await waitFor("document.querySelector('#live-note').hidden || document.body.classList.contains('pip-spotting')")
+
+    await stroke(0.3, 0.5)
+    // the drawing in the place of the controls – the footer stays where it is; the preview shaped like
+    // its room (no empty bands), with the very picture (not black)
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#run-footer')).display !== 'none' && getComputedStyle(document.querySelector('#requests-box')).display === 'none'"), true, 'the controls make room, the footer stays')
+    const shape = await evaluate("(()=>{const c=document.querySelector('#pip-canvas');const r=c.getBoundingClientRect();return {canvas: c.width / c.height, room: r.width / r.height, top: r.top, footer: document.querySelector('#run-footer').getBoundingClientRect().top}})()")
+    assert.ok(Math.abs(shape.canvas - Math.min(2, Math.max(1, shape.room))) < 0.03 && shape.top < shape.footer, JSON.stringify(shape))
+    await tab(S)
+    const lit2 = "(()=>{const i=pvLight.lastReveal.capture.image;const d=i.getContext('2d').getImageData(0,0,i.width,i.height).data;let s=0;for(let k=0;k<d.length;k+=16)s+=d[k]+d[k+1]+d[k+2];return s>0})()"
+    assert.equal(await evaluate(lit2), true, 'not black')
+    // a still picture that comes out black (a frame not there yet): taken again – and never black,
+    // the last good one rather
+    await evaluate("window.qaBlack = 2; window.qaAt = pvLight.lastReveal.at; const draw = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (src, ...a) { if (window.qaBlack > 0 && typeof VideoFrame === 'function' && src instanceof VideoFrame && a.length === 2) { qaBlack--; return } return draw.call(this, src, ...a) }; true")
+    await stroke(0.35, 0.45)
+    await tab(S)
+    await waitFor('pvLight.lastReveal.at > qaAt')
+    assert.equal(await evaluate(`qaBlack === 0 && ${lit2}`), true, 'taken again')
+    await evaluate('window.qaGood = pvLight.lastReveal.capture; window.qaAt = pvLight.lastReveal.at; qaBlack = 99; true')
+    await stroke(0.4, 0.5)
+    await tab(S)
+    await waitFor('pvLight.lastReveal.at > qaAt')
+    assert.equal(await evaluate('pvLight.lastReveal.capture === qaGood'), true, 'the last good one')
+    await evaluate('qaBlack = 0; true')
+    await tab(P)
+    // Anna moves her mouse: the preview follows it calmly – her pointer inside the part shown
+    await tab(V)
+    await browser('mouse', 'move', String(Math.round(r.l + r.w * 0.9)), String(Math.round(r.t + r.h * 0.45)))
+    await tab(P)
+    await waitFor("(()=>{const p=pvLight.preview;if(!p?.pointers.length)return false;const [x,y]=p.pointers[0];const px=x*p.image.width,py=y*p.image.height,c=p.crop;return px>c.x+c.w*0.12&&px<c.x+c.w*0.88&&py>c.y+c.h*0.12&&py<c.y+c.h*0.88})()")
+    assert.ok(Math.abs((await evaluate('pvLight.preview.pointers[0]'))[0] - 0.9) < 0.05)
     // … and when it rests, its pointer goes (no longer followed)
     await waitFor('pvLight.preview && pvLight.preview.pointers.length === 0')
 
@@ -544,6 +697,60 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
     await waitFor("window.pvHelper?.state === 'focus'")
     const picture = await evaluate('pvHelper.picture')
     assert.ok(Math.abs(picture.left - win.x) <= 3 && Math.abs(picture.top - win.y) <= 3, JSON.stringify(picture))
+
+    // a drawing while none of its windows was in front waits as a preview – and a notification (in
+    // Chrome, too: its click opens the helper there)
+    const noHelper = async () => {
+      for (let i = 0; i < 80 && (await tabs()).includes('share-helper'); i++) await new Promise((done) => setTimeout(done, 250))
+      assert.ok(!(await tabs()).includes('share-helper'), 'the helper closed again')
+    }
+    const lastHelper = async () => (await tabs()).split('\n').filter((l) => l.includes('share-helper')).map((l) => l.match(/t\d+/)?.[0]).pop()
+    const unfocused = async (x, y) => {
+      await noHelper()
+      await tab(S)
+      await waitFor('!pvLight.frames.paused')
+      await evaluate('document.hasFocus = () => false; true')
+      await tab(P)
+      await evaluate('document.hasFocus = () => false; true')
+      await stroke(x, y)
+      await tab(S)
+      assert.equal(await evaluate("document.querySelector('#spot').contentWindow.pvHelper.state !== 'focus'"), true, 'not in front: nothing jumped')
+      await evaluate('delete document.hasFocus; true')
+      await tab(P)
+      await evaluate('delete document.hasFocus; true')
+    }
+    await noHelper()
+    await tab(S)
+    await evaluate("window.qaNotes = []; window.Notification = class { static permission = 'granted'; constructor(title) { this.title = title; qaNotes.push(this) } close() {} }; true")
+    await unfocused(0.45, 0.4)
+    await tab(S)
+    assert.deepEqual(await evaluate('qaNotes.map((n) => n.title)'), ['Anna hat etwas gemalt'])
+    await tab(P)
+    // the always-on-top window brought forward without a click: the helper tried all the same – where
+    // the browser refuses the pop-up, the preview stays, with a tip how it goes without a click
+    assert.match(await evaluate("document.querySelector('#pip-hint').textContent"), /Leertaste/)
+    await evaluate("window.qaOpen = window.open; window.open = () => null; Object.defineProperty(navigator, 'userActivation', { value: { isActive: false }, configurable: true }); document.hasFocus = () => true; window.dispatchEvent(new Event('focus')); true")
+    await waitFor("document.querySelector('#pip-hint').textContent.includes('Pop-ups')").catch(async (e) => {
+      throw new Error(`${e.message}\n${JSON.stringify(await evaluate("({waiting: pvLight.waiting, spot: document.body.classList.contains('pip-spotting'), hint: document.querySelector('#pip-hint').textContent, focus: document.hasFocus(), hidden: document.hidden, act: navigator.userActivation.isActive, at: pvLight.lastReveal?.at, now: Date.now()})"))}`)
+    })
+    assert.equal(await evaluate('pvLight.waiting'), true, 'still waiting for its place')
+    // … the space bar takes it there (a key counts as a click)
+    await evaluate('window.open = qaOpen; delete navigator.userActivation; delete document.hasFocus; document.activeElement?.blur?.(); true')
+    await browser('press', 'Space')
+    await waitFor("!document.body.classList.contains('pip-spotting')")
+    let spotHelper = await lastHelper()
+    assert.ok(spotHelper, await tabs())
+    await tab(spotHelper)
+    await waitFor("window.pvHelper?.state === 'focus' && Math.abs(pvHelper.picture.left - " + win.x + ') <= 3')
+    // … and so does a click on the preview (not on a button)
+    await unfocused(0.5, 0.45)
+    await browser('click', '#pip-canvas')
+    await waitFor("!document.body.classList.contains('pip-spotting')")
+    spotHelper = await lastHelper()
+    assert.ok(spotHelper, await tabs())
+    await tab(spotHelper)
+    await waitFor("window.pvHelper?.state === 'focus'")
+    await tab(P)
 
     // "Groß anzeigen": the window large, nothing but the drawing – and no new pictures meanwhile
     await stroke(0.4, 0.6)
@@ -563,12 +770,15 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
     await waitFor("!!document.querySelector('#running #stop') && !document.body.classList.contains('pip-spotting') && document.querySelector('#pip-spot').hidden")
 
     // stopping there ends it, and the always-on-top window closes
+    // (… and the small window, too: "Freigabe beendet" in the tab)
     await tab(P)
-    await browser('click', '#stop')
-    await tab(S)
-    await waitFor("!document.querySelector('#ended').hidden && document.querySelector('#in-pip').hidden").catch(async (e) => {
-      throw new Error(`${e.message}\n${JSON.stringify(await evaluate("({ended: document.querySelector('#ended').hidden, inPip: document.querySelector('#in-pip').hidden, host: !!pvLight.host})"))}\n${await tabs()}`)
+    await evaluate("setTimeout(() => document.querySelector('#stop').click(), 50); true")
+    await tab('t1')
+    await waitFor("!document.querySelector('#ended').hidden && document.querySelector('#elsewhere').hidden").catch(async (e) => {
+      throw new Error(`${e.message}\n${JSON.stringify(await evaluate("({ended: document.querySelector('#ended').hidden, elsewhere: document.querySelector('#elsewhere').hidden})"))}\n${await tabs()}`)
     })
+    await waitFor('1')
+    assert.doesNotMatch(await tabs(), /panel|about:blank/)
   } finally {
     try {
       await browser('close')

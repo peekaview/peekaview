@@ -14,6 +14,7 @@ const sources = [
   { id: 'window:2', kind: 'window', app: 'Browser', title: 'Zweiter Fenstertitel' },
 ]
 const shim = `window.qa = { calls: [], listeners: {}, emit: (name, payload) => qa.listeners[name]?.({payload}) };
+window.WebSocket = class { static OPEN = 1; send() {} close() {} };
 localStorage.setItem('pv-keep-room', 'previous-link-secret');
 localStorage.setItem('pv-keep-key', 'previous-presenter-key');
 const own={id:'0000000000000000',email:'me@example.test',name:'Mein Computer',platform:'desktop'};
@@ -133,6 +134,14 @@ test('desktop permissions, source selection and the remembered contacts destinat
     await browser('open',base+'/desktop/rooms.html#links')
     await browser('reload')
     await browser('wait','--fn',"document.querySelector('#rooms-page').hidden===false")
+    // a room locked after too many wrong PINs: shown with "Entsperren", unlocked only by this window
+    await evaluate("qa.emit('rooms',[{id:'r1',name:'Büro',link:'https://peekaview.de/#x',pin:true,remote:true,apps:[],desktop:true,locked:true},{id:'r2',name:'Frei',link:'https://peekaview.de/#y',pin:true,remote:false,apps:[],desktop:false,locked:false}]);true")
+    await browser('wait','.room-card')
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.room-locked')].map(e=>e.hidden)"),[false,true])
+    assert.match(await evaluate("document.querySelector('.room-locked').textContent"),/Gesperrt nach zu vielen falschen PINs/)
+    await browser('click','.room-card [data-unlock]')
+    await browser('wait','--fn',"qa.calls.some(c=>c.cmd==='room_unlock')")
+    assert.equal(await evaluate("qa.calls.findLast(c=>c.cmd==='room_unlock').args.id"),'r1')
     await evaluate("qa.emit('settings-page','settings-page');true")
     assert.equal(await evaluate("document.querySelector('#settings-page').hidden"),false)
     await browser('open',base+'/desktop/transcripts.html')
@@ -150,6 +159,23 @@ test('desktop permissions, source selection and the remembered contacts destinat
     await browser('open',base+'/desktop/toolbar.html')
     await browser('wait','#guide:not([hidden])')
     assert.equal(await evaluate("document.querySelector('#guide-copied').textContent"),'Er ist schon kopiert.')
+    // two words for the phone
+    await browser('wait','#guide-code:not([hidden])')
+    assert.match(await evaluate("document.querySelector('#guide-code-words').textContent"),/^[A-Z][a-z]+ [A-Z][a-z]+$/)
+    // "Einladen": one card with both ways in – the link to copy and the code word
+    assert.equal(await evaluate("document.querySelector('#invite-btn').textContent.trim()"),'Einladen')
+    assert.equal(await evaluate("document.querySelector('#invite-card').hidden"),true)
+    await browser('click','#invite-btn')
+    assert.deepEqual(await evaluate("(()=>({open:!document.querySelector('#invite-card').hidden,expanded:document.querySelector('#invite-btn').getAttribute('aria-expanded'),code:!document.querySelector('#invite-code').hidden,same:document.querySelector('#invite-words').textContent===document.querySelector('#guide-code-words').textContent}))()"),{open:true,expanded:'true',code:true,same:true})
+    assert.match(await evaluate("document.querySelector('#invite-url').textContent"),/^https?:\/\//)
+    const copies=await evaluate("qa.calls.filter(c=>c.cmd==='copy_text').length")
+    await browser('click','#invite-copy')
+    assert.equal(await evaluate("qa.calls.findLast(c=>c.cmd==='copy_text').args.text===document.querySelector('#invite-url').textContent"),true)
+    assert.equal(await evaluate("qa.calls.filter(c=>c.cmd==='copy_text').length"),copies+1)
+    assert.match(await evaluate("document.querySelector('#invite-copy').textContent"),/Kopiert/)
+    await browser('click','#invite-close')
+    assert.equal(await evaluate("document.querySelector('#invite-card').hidden"),true)
+    await browser('click','#invite-btn')
     assert.equal(await evaluate("document.querySelectorAll('.modes button').length"),3)
     assert.equal(await evaluate("document.querySelector('[data-mode=control]').textContent.trim()"),'Steuern')
     await evaluate("qa.emit('settings',{voice_enabled:false,transcript_enabled:false});true")
@@ -158,10 +184,35 @@ test('desktop permissions, source selection and the remembered contacts destinat
     assert.equal(await evaluate("document.querySelector('#mic-btn').hidden"),false)
     await evaluate("qa.emit('live',{link:'https://peekaview.de/#test-link',mode:'view',fixedCall:'group-test'});true")
     assert.equal(await evaluate("document.querySelector('#guide').hidden && document.querySelector('#mic-btn').hidden"),true)
+    assert.equal(await evaluate("document.querySelector('#guide-code').hidden"),true,'no code for a call to contacts')
+    assert.equal(await evaluate("document.querySelector('#invite-code').hidden"),true,'no code word for a call to contacts')
+    await browser('click','#invite-close')
     await evaluate("qa.emit('live',{link:'https://peekaview.de/#test-link',mode:'view'});true")
     assert.equal(await evaluate("document.querySelector('#guide').hidden"),false)
     await evaluate("qa.emit('peers',[{id:1,name:'Testgast',color:'#456',host:false}]);true")
     assert.equal(await evaluate("document.querySelector('#guide').hidden"),true)
+    // the window reports where it shows something – the bar, not the shadow margin around it
+    const resized="(()=>{const a=qa.calls.findLast(c=>c.cmd==='toolbar_resize').args,b=document.querySelector('.bar').getBoundingClientRect();return {parts:a.parts,bar:[b.left,b.top,b.width,b.height].map(Math.round),barLeft:a.barLeft,collapsed:a.collapsed,width:a.width}})()"
+    await browser('wait','--fn',"qa.calls.findLast(c=>c.cmd==='toolbar_resize')?.args.parts?.length===1")
+    let size=await evaluate(resized)
+    assert.deepEqual(size.parts,[size.bar])
+    assert.equal(size.barLeft>=20 && size.collapsed===false,true)
+    // folded: at the screen's right edge, the arrow and the grip only (the grip at the edge)
+    await browser('click','#fold-btn')
+    await browser('wait','--fn',"qa.calls.findLast(c=>c.cmd==='toolbar_resize').args.collapsed===true")
+    size=await evaluate(resized)
+    assert.deepEqual(size.parts,[size.bar])
+    assert.equal(await evaluate("(()=>{const a=qa.calls.findLast(c=>c.cmd==='toolbar_resize').args,b=document.querySelector('.bar');return a.barRight===b.offsetLeft+b.offsetWidth})()"),true)
+    assert.deepEqual(await evaluate("[...document.querySelector('.bar').children].filter(e=>e.offsetWidth>0).sort((a,b)=>a.getBoundingClientRect().left-b.getBoundingClientRect().left).map(e=>e.id)"),['fold-btn','grip'])
+    assert.equal(size.bar[2]<80,true,`folded bar is ${size.bar[2]}px wide`)
+    // there the grip moves it up and down only (no free drag)
+    await evaluate("(()=>{const g=document.querySelector('#grip'),r=g.getBoundingClientRect(),o={bubbles:true,pointerId:5,button:0,clientX:r.left+4,clientY:r.top+4};g.setPointerCapture=()=>{};g.dispatchEvent(new PointerEvent('pointerdown',{...o,screenX:100,screenY:100}));g.dispatchEvent(new PointerEvent('pointermove',{...o,screenX:140,screenY:160}));g.dispatchEvent(new PointerEvent('pointerup',{...o,screenX:140,screenY:160}));return 1})()")
+    await browser('wait','--fn',"qa.calls.some(c=>c.cmd==='toolbar_dock_move'&&c.args.done)")
+    assert.deepEqual(await evaluate("qa.calls.filter(c=>c.cmd==='toolbar_dock_move').at(-1).args"),{dy:60,done:true})
+    assert.equal(await evaluate("qa.calls.some(c=>c.cmd==='toolbar_drag')"),false)
+    await browser('click','#fold-btn')
+    await browser('wait','--fn',"qa.calls.findLast(c=>c.cmd==='toolbar_resize').args.collapsed===false")
+    assert.equal(await evaluate("!!document.querySelector('#grip').offsetWidth && !document.body.classList.contains('collapsed')"),true)
     assert.equal(await evaluate("qa.calls.some(c=>c.cmd==='log_js')"),false)
   } finally {
     try { await browser('close') } finally { await new Promise(resolve => server.close(resolve)) }
