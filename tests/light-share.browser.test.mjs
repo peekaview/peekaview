@@ -584,6 +584,19 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
     await browser('click', '#copy')
     await waitFor('!!window.qaCopied')
     assert.match(await evaluate('qaCopied'), /#[A-Za-z0-9_-]{22}\./)
+    // more to show (the clipboard): it grows in that click – and is as small as before once that is
+    // closed, as the small window in Firefox (the headless browser does not size its windows: a
+    // stand-in for its size)
+    await evaluate("window.qaSize = [360, 444]; for (const [i, k] of ['innerWidth', 'innerHeight', 'outerWidth', 'outerHeight'].entries()) Object.defineProperty(window, k, { get: () => qaSize[i % 2], configurable: true }); window.resizeTo = (w, h) => { qaSize = [w, h] }; true")
+    await evaluate("document.querySelector('.live').click(); true")
+    await new Promise((done) => setTimeout(done, 200))
+    const [, low] = await evaluate('qaSize')
+    await browser('click', '#clip-open')
+    await waitFor(`!!document.querySelector('#clip-box .pv-clip') && qaSize[1] > ${low + 50}`)
+    // (the headless window stays low: the clipboard lies over the button)
+    await evaluate("document.querySelector('#clip-open').click(); true")
+    await waitFor(`document.querySelector('#clip-box').hidden && qaSize[0] === 360 && Math.abs(qaSize[1] - ${low}) <= 4`)
+    await evaluate("for (const k of ['innerWidth', 'innerHeight', 'outerWidth', 'outerHeight', 'resizeTo']) delete window[k]; true")
 
     // let in from there
     const room = (await evaluate("document.querySelector('#link').value")).split('#')[1]

@@ -664,7 +664,6 @@ function openClip() {
   const box = $('clip-box')
   box.hidden = false
   $('clip-open').setAttribute('aria-expanded', 'true')
-  const win = clipWindow()
   clipPanel = new ClipPanel(box, {
     fill: true,
     peer: (id) => (id === 0 ? { name: `${host.name} (du)`, color: HOST_COLOR } : host.viewerList.find((v) => v.id === id) ?? {}),
@@ -707,7 +706,6 @@ function openClip() {
   shareStyles(box.ownerDocument)
   clipPanel.setItems(clipItems())
   clipPanel.focus()
-  if (pip && win === pip && !pipLarge) resizePip(pip, { width: PIP_SMALL.width, height: Math.min(720, Math.ceil(naturalHeight(pip.document.body)) + 8) })
   dock()
 }
 function closeClip() {
@@ -958,14 +956,14 @@ async function openPipWindow({ initial = true, size = PIP_SMALL } = {}) {
   win.document.body.classList.add('panel', 'pip')
   shareStyles(win.document)
   win.document.body.append(running, toastBox)
-  // more to show than room (requests, viewers, the live picture): grows with the next click in it –
-  // the only time it may; right after the click (grown under the pointer first, the click would hit
-  // something else)
+  // as tall as what it shows (requests, a note, the clipboard), and small again afterwards, as the
+  // small window is by itself (dock): with the next click in it – the only time it may; right after
+  // the click (resized under the pointer first, the click would hit something else)
   win.document.addEventListener('click', () => {
     setTimeout(() => {
       if (pip !== win || pipLarge || win.document.body.classList.contains('pip-spotting')) return
-      const want = Math.ceil(naturalHeight(win.document.body))
-      if (want > win.innerHeight + 2) resizePip(win, { width: win.innerWidth, height: Math.min(720, want) })
+      const height = Math.min(720, Math.max(PIP_SMALL.height, Math.ceil(naturalHeight(win.document.body))))
+      if (Math.abs(win.innerWidth - PIP_SMALL.width) > 2 || Math.abs(win.innerHeight - height) > 2) resizePip(win, { width: PIP_SMALL.width, height })
     }, 0)
   })
   $('in-pip').hidden = false
