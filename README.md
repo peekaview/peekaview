@@ -302,7 +302,8 @@ transcription. A transcript never opens a separate microphone behind the mute co
 - The **Media Foundation H.264 encoder** takes the texture directly. That is the hardware encoder of the GPU vendor: Intel Quick Sync, NVIDIA NVENC or AMD AMF.
 - Settings: Constrained Baseline, CBR, low latency, keyframes on request.
 - Without a hardware encoder, Microsoft's software MFT takes over.
-- Type-checked, but not yet run on real Windows hardware.
+- Without a D3D11 video processor (virtual machines, servers without a graphics card), the CPU converts the colors.
+- Run on Windows Server 2025 in a virtual machine, not yet on a computer with a graphics card.
 
 **Linux:** software encoder (openh264) for now. The planned path is Wayland only: the ScreenCast portal with PipeWire, the RemoteDesktop portal for input, and VA-API for encoding.
 
@@ -477,7 +478,7 @@ peekaview://share?room=<secret>&name=Anna&color=%23ef4444&ice=<json>&relays=<jso
 ## Not done yet / next steps
 
 - Windows: test on real hardware (Intel, NVIDIA, AMD; DPI scaling; input guard).
-- Access without sign-in (Windows): run on real hardware – the service, the helper, Desktop Duplication, `SendSAS` and the bar on site have only been compiled so far. Known gaps: the mouse pointer is not part of the DXGI picture; computers with two GPUs may need the device created on the adapter of the output; RDP sessions are not followed; after a session switch, viewers enter the PIN again; links of contacts (room service) are not served yet.
+- Access without sign-in (Windows): tested on Windows Server 2025 in a virtual machine (setup, picture, special keys, lock screen, PIN lock, removal). Still open: computers with a graphics card, UAC prompts, unlocking with a password, the sign-in screen after a restart. Known gaps: the mouse pointer is not part of the DXGI picture; computers with two GPUs may need the device created on the adapter of the output; RDP sessions are not followed; after a session switch, viewers enter the PIN again; links of contacts (room service) are not served yet.
 - Access without sign-in (macOS): the login window was tested via fast user switching, not yet after a restart (the boot login window should behave the same: same root agent). The legacy event functions are deprecated; if a later macOS drops them, `IOHIDPostEvent` also worked in the probe. Restart (with and without FileVault, `fdesetup authrestart` on Apple Silicon) is untested, as are macOS 14, 15 and 26 – see the PR for what was tested. Agents of other users' sessions keep running after uninstalling until they sign out. Remote restart for the Windows service.
 - Linux: Wayland portals (ScreenCast, RemoteDesktop) and VA-API.
 - Popup menus of a shared *window* are separate OS windows. Viewers don't see them, and clicks on them are refused.
