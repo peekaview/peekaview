@@ -664,7 +664,6 @@ function openClip() {
   const box = $('clip-box')
   box.hidden = false
   $('clip-open').setAttribute('aria-expanded', 'true')
-  const win = clipWindow()
   clipPanel = new ClipPanel(box, {
     fill: true,
     peer: (id) => (id === 0 ? { name: `${host.name} (du)`, color: HOST_COLOR } : host.viewerList.find((v) => v.id === id) ?? {}),
