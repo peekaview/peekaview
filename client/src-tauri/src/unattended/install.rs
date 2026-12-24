@@ -130,9 +130,10 @@ fn secure_dir(dir: &Path) -> Result<(), String> {
         }
         return Ok(());
     }
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // (a name nobody can have taken before)
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let mut aside = dir.as_os_str().to_owned();
-    aside.push(format!(".fremd-{secs}"));
+    aside.push(format!(".fremd-{now}"));
     std::fs::rename(dir, &aside).map_err(|e| format!("{}: {e}", dir.display()))?;
     crate::log(&format!("install: {} belonged to somebody else, moved to {}", dir.display(), aside.display()));
     if create_dir(dir, &sd)? {
