@@ -931,8 +931,6 @@ impl Hub {
         self.broadcast(&msg, None).await;
     }
 
-    /// The viewer's file channel: uploads arrive as `{t:'put', …}` followed by binary chunks;
-    /// `{t:'get', id, req}` asks for an item, served in order by [`serve`](Self::serve).
     /// The access log of the service's helper (who came in through which link).
     fn access_log(&self, name: &str, peer: &str, event: &str) {
         if crate::unattended::helper() {
@@ -941,6 +939,8 @@ impl Hub {
         }
     }
 
+    /// The viewer's file channel: uploads arrive as `{t:'put', …}` followed by binary chunks;
+    /// `{t:'get', id, req}` asks for an item, served in order by [`serve`](Self::serve).
     async fn files(self: Arc<Self>, id: u32, dc: Arc<dyn DataChannel>) {
         // the SYSTEM helper takes no files from the network
         if crate::unattended::helper() {
