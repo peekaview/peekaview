@@ -3,7 +3,9 @@
 //! on this computer (settings window, never over a connection). A right PIN starts counting afresh.
 //! After every wrong PIN the next try waits a little longer (1 s, 2 s, … per failure so far).
 //!
-//! Stored in the app data folder (`pin_guard.json`, by room id).
+//! Stored in the app data folder (`pin_guard.json`, by room id). The service for access without
+//! sign-in has a file of its own; on the Mac its daemon counts for the agent, which runs as the
+//! user on the screen.
 
 use std::{
     collections::HashMap,
@@ -13,6 +15,9 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+
+#[cfg(target_os = "macos")]
+use crate::unattended::mac::client as daemon;
 
 /// Wrong PINs (across all viewers) that lock a room.
 pub const MAX_FAILURES: u32 = 10;
@@ -36,7 +41,7 @@ impl Entry {
 }
 
 /// Before checking a PIN.
-#[derive(Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum Gate {
     Open,
     /// too soon after the last wrong PIN: try again in this many seconds (not counted)
@@ -45,7 +50,7 @@ pub enum Gate {
 }
 
 /// After a wrong PIN.
-#[derive(Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Failure {
     /// tries left before the room locks
     pub left: u32,
@@ -171,24 +176,37 @@ pub fn entry(room: &str) -> Entry {
 }
 
 pub fn locked(room: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    if crate::unattended::helper() {
+        return gate(room) == Gate::Locked;
+    }
     entry(room).locked()
 }
 
 pub fn gate(room: &str) -> Gate {
+    #[cfg(target_os = "macos")]
+    if crate::unattended::helper() {
+        return gate_or_closed(daemon::pin_gate(room));
+    }
     gate_or_closed(with(|s| s.gate(room)))
 }
 
-/// Without a place to count wrong PINs nobody gets in with one: a process that forgot [`init`]
-/// must not take any number of tries.
+/// Without a place to count wrong PINs nobody gets in with one: a process that forgot [`init`], or
+/// an agent without its daemon, must not take any number of tries.
 fn gate_or_closed(gate: Option<Gate>) -> Gate {
     gate.unwrap_or_else(|| {
-        crate::log("pin_guard: not set up, no PIN is accepted");
+        crate::log("pin_guard: nobody counts, no PIN is accepted");
         Gate::Locked
     })
 }
 
 pub fn failure(room: &str) -> Failure {
-    let f = with(|s| s.failure(room)).unwrap_or(Failure { left: 0, wait: 0, locked_now: false });
+    const NOT_COUNTED: Failure = Failure { left: 0, wait: 0, locked_now: false };
+    #[cfg(target_os = "macos")]
+    if crate::unattended::helper() {
+        return daemon::pin_wrong(room).unwrap_or(NOT_COUNTED);
+    }
+    let f = with(|s| s.failure(room)).unwrap_or(NOT_COUNTED);
     if f.locked_now {
         crate::log(&format!("pin_guard: room {room} locked after {MAX_FAILURES} wrong PINs"));
         if let Some(on_lock) = ON_LOCK.lock().unwrap().as_ref() {
@@ -199,6 +217,10 @@ pub fn failure(room: &str) -> Failure {
 }
 
 pub fn success(room: &str) {
+    #[cfg(target_os = "macos")]
+    if crate::unattended::helper() {
+        return daemon::pin_right(room);
+    }
     with(|s| s.success(room));
 }
 
