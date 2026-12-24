@@ -68,8 +68,12 @@ async fn start_share(
     turn_secret: Option<String>,
     signing_key: Option<String>,
     fixed_call: Option<String>,
+    // a share continued from the browser (peekaview://continue): what viewers may (only "view"
+    // or "draw" – remote control is switched on here)
+    mode: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let room = room.filter(|r| !r.trim().is_empty());
+    let mode = mode.as_deref().and_then(session::Mode::parse).filter(|m| *m != session::Mode::Control);
     let clean = |l: Option<Vec<String>>| l.unwrap_or_default().into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let opts = session::StartOptions {
         site,
@@ -86,7 +90,11 @@ async fn start_share(
         remote: None,
         fixed_call,
     };
-    let hosted = session::start(app.clone(), opts).await.inspect_err(|e| log(&format!("start_share: {e}")))?;
+    let mut hosted = session::start(app.clone(), opts).await.inspect_err(|e| log(&format!("start_share: {e}")))?;
+    if let Some(mode) = mode {
+        session::set_mode(&app, mode);
+        hosted["mode"] = serde_json::json!(mode.as_str());
+    }
     // the link is ready to paste right away (the toolbar says so)
     if let Some(link) = hosted["link"].as_str() {
         if clip::os::write(Some(link.to_string()), None, None, &[]).is_ok() {
