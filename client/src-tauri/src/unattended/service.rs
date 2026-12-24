@@ -55,7 +55,8 @@ use super::{
     store, PIPE, SERVICE_NAME, VERSION,
 };
 
-/// SYSTEM and administrators: everything; interactive users: read and write (status, reload).
+/// SYSTEM and administrators: everything; interactive users: read and write (status, reload,
+/// withdraw, unlock).
 const PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 /// pipe clients served at the same time (a client that never writes cannot block the rest)
 const MAX_CLIENTS: usize = 8;
@@ -120,6 +121,7 @@ fn serve() -> Result<(), String> {
     };
     set(ServiceState::Running, ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN | ServiceControlAccept::SESSION_CHANGE);
     log::event("–", "–", &format!("Dienst gestartet ({} Links)", store::get().rooms.len()));
+    super::init_pin_guard();
     std::thread::spawn(pipe_server);
 
     let mut helper: Option<Helper> = None;
@@ -351,6 +353,12 @@ fn client_is_system(pipe: HANDLE) -> bool {
     }
 }
 
+fn restart_helper() {
+    if let Some(tx) = EVENTS.lock().unwrap().as_ref() {
+        let _ = tx.send(Event::Restart);
+    }
+}
+
 fn serve_client(pipe: HANDLE) {
     // SAFETY: the handle belongs to this thread from here on; the File closes it
     let mut file = unsafe { File::from_raw_handle(pipe as _) };
@@ -363,12 +371,24 @@ fn serve_client(pipe: HANDLE) {
             rooms: store::get().rooms.len() as u32,
             filevault: false,
             authrestart: false,
+            locked: super::locked_links(),
         },
         Ok(Request::Reload {}) => {
             store::reload();
-            if let Some(tx) = EVENTS.lock().unwrap().as_ref() {
-                let _ = tx.send(Event::Restart);
+            restart_helper();
+            Response::Ok {}
+        }
+        Ok(Request::Withdraw { rooms }) => match store::withdraw(&rooms) {
+            Ok(()) => {
+                // (ends a share running through one of them as well)
+                restart_helper();
+                log::event("–", "–", &format!("Links zurückgezogen ({} übrig)", store::get().rooms.len()));
+                Response::Ok {}
             }
+            Err(message) => Response::Error { message },
+        },
+        Ok(Request::Unlock { room }) => {
+            super::unlock_link(&room);
             Response::Ok {}
         }
         Ok(Request::Sas {}) if client_is_system(pipe) => match send_sas() {
@@ -377,7 +397,7 @@ fn serve_client(pipe: HANDLE) {
         },
         Ok(Request::Sas {}) => Response::Error { message: "Nicht erlaubt.".into() },
         // the macOS daemon's requests
-        Ok(Request::Links {} | Request::Log { .. } | Request::Restart { .. }) => Response::Error { message: "Nicht unterstützt.".into() },
+        Ok(Request::Links {} | Request::PinGate { .. } | Request::PinWrong { .. } | Request::PinRight { .. } | Request::Log { .. } | Request::Restart { .. }) => Response::Error { message: "Nicht unterstützt.".into() },
         Err(e) => {
             crate::log(&format!("service pipe: bad request ({e})"));
             Response::Error { message: "Ungültige Anfrage.".into() }

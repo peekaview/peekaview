@@ -4,6 +4,7 @@
 //! with fast user switching on macOS 27). They are deprecated, but still exported.
 //!
 //! `Legacy` implements enigo's `Keyboard` and `Mouse`, so the controller uses it like enigo.
+//! [`type_keys`] types text in every session of the agent.
 //! Must be used on the main thread: the key codes come from the keyboard layout (HIToolbox).
 
 use std::{collections::HashMap, ffi::c_void};
@@ -55,6 +56,7 @@ extern "C" {
 
 const SHIFT: u16 = 56;
 const OPTION: u16 = 58;
+const SPACE: u16 = 49;
 
 /// What a character needs on the current keyboard layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +64,31 @@ pub struct Stroke {
     pub key_code: u16,
     pub shift: bool,
     pub option: bool,
+    /// a dead key (^ or ´ on a German keyboard): the character comes with a space after it,
+    /// otherwise it would join the next one
+    pub dead: bool,
+}
+
+impl Stroke {
+    fn modifiers(&self) -> Vec<u16> {
+        [(self.shift, SHIFT), (self.option, OPTION)].iter().filter(|(on, _)| *on).map(|(_, k)| *k).collect()
+    }
+
+    /// Through enigo: modifiers around the key.
+    fn press<K: Keyboard + ?Sized>(&self, e: &mut K) -> InputResult<()> {
+        let mods = self.modifiers();
+        for m in &mods {
+            e.raw(*m, Direction::Press)?;
+        }
+        e.raw(self.key_code, Direction::Click)?;
+        for m in mods.iter().rev() {
+            e.raw(*m, Direction::Release)?;
+        }
+        if self.dead {
+            e.raw(SPACE, Direction::Click)?;
+        }
+        Ok(())
+    }
 }
 
 pub struct Legacy {
@@ -99,7 +126,7 @@ fn post_key(char_code: u16, key_code: u16, down: bool) -> InputResult<()> {
 fn post_stroke(c: char, s: Stroke, direction: Direction) -> InputResult<()> {
     let mut units = [0u16; 2];
     let char_code = c.encode_utf16(&mut units)[0];
-    let mods: Vec<u16> = [(s.shift, SHIFT), (s.option, OPTION)].iter().filter(|(on, _)| *on).map(|(_, k)| *k).collect();
+    let mods = s.modifiers();
     if matches!(direction, Direction::Press | Direction::Click) {
         for m in &mods {
             post_key(0, *m, true)?;
@@ -112,13 +139,33 @@ fn post_stroke(c: char, s: Stroke, direction: Direction) -> InputResult<()> {
             post_key(0, *m, false)?;
         }
     }
+    if s.dead && direction == Direction::Click {
+        post_key(b' ' as u16, SPACE, true)?;
+        post_key(b' ' as u16, SPACE, false)?;
+    }
     Ok(())
 }
 
-/// Character → key code and modifiers on the current keyboard layout (plain keys win over shifted
-/// ones, shifted over option).
-fn layout() -> HashMap<char, Stroke> {
-    let mut map = HashMap::new();
+/// The keyboard layout as macOS translates it (kUCKeyActionDown). Dead keys as on a keyboard:
+/// `dead` carries over to the next key.
+struct Translate {
+    bytes: *const u8,
+    kind: u32,
+}
+
+impl Translate {
+    fn key(&self, key_code: u16, shift: bool, option: bool, dead: &mut u32) -> String {
+        // UCKeyTranslate wants (EventModifiers >> 8) & 0xFF: shift 0x02, option 0x08
+        let modifiers = (if shift { 0x02 } else { 0 }) | (if option { 0x08 } else { 0 });
+        let mut length = 0usize;
+        let mut chars = [0u16; 4];
+        let r = unsafe { UCKeyTranslate(self.bytes, key_code, 0, modifiers, self.kind, 0, dead, chars.len(), &mut length, chars.as_mut_ptr()) };
+        if r == 0 { String::from_utf16_lossy(&chars[..length.min(chars.len())]) } else { String::new() }
+    }
+}
+
+/// Runs `f` with the current keyboard layout, `None` without one.
+fn with_layout<T>(f: impl FnOnce(&Translate) -> T) -> Option<T> {
     unsafe {
         let mut source = TISCopyCurrentKeyboardLayoutInputSource();
         let mut data = if source.is_null() { std::ptr::null() } else { TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) };
@@ -129,34 +176,57 @@ fn layout() -> HashMap<char, Stroke> {
             source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
             data = if source.is_null() { std::ptr::null() } else { TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) };
         }
-        if data.is_null() {
-            crate::log("legacy input: no keyboard layout");
-            if !source.is_null() {
-                CFRelease(source);
-            }
-            return map;
+        let result = (!data.is_null()).then(|| f(&Translate { bytes: CFDataGetBytePtr(data), kind: LMGetKbdType() as u32 }));
+        if !source.is_null() {
+            CFRelease(source);
         }
-        let bytes = CFDataGetBytePtr(data);
-        let kind = LMGetKbdType() as u32;
-        // UCKeyTranslate wants (EventModifiers >> 8) & 0xFF: shift 0x02, option 0x08
-        for (shift, option) in [(false, false), (true, false), (false, true), (true, true)] {
-            let modifiers = (if shift { 0x02 } else { 0 }) | (if option { 0x08 } else { 0 });
-            for key_code in 0..128u16 {
-                let mut dead = 0u32;
-                let mut length = 0usize;
-                let mut chars = [0u16; 4];
-                // kUCKeyActionDown 0, kUCKeyTranslateNoDeadKeysMask 1
-                if UCKeyTranslate(bytes, key_code, 0, modifiers, kind, 1, &mut dead, chars.len(), &mut length, chars.as_mut_ptr()) != 0 || length != 1 {
-                    continue;
-                }
-                if let Some(c) = char::from_u32(chars[0] as u32).filter(|c| !c.is_control()) {
-                    map.entry(c).or_insert(Stroke { key_code, shift, option });
-                }
-            }
-        }
-        CFRelease(source);
+        result
     }
-    map
+}
+
+/// Character → what to press for it on the current keyboard layout (plain keys win over shifted
+/// ones, shifted over option).
+fn layout() -> HashMap<char, Stroke> {
+    let map = with_layout(|t| {
+        let mut map = HashMap::new();
+        for (shift, option) in [(false, false), (true, false), (false, true), (true, true)] {
+            for key_code in 0..128u16 {
+                let mut state = 0;
+                let mut typed = t.key(key_code, shift, option, &mut state);
+                let dead = state != 0;
+                if dead {
+                    typed = t.key(SPACE, false, false, &mut state);
+                }
+                let mut chars = typed.chars();
+                if let (Some(c), None) = (chars.next().filter(|c| !c.is_control()), chars.next()) {
+                    map.entry(c).or_insert(Stroke { key_code, shift, option, dead });
+                }
+            }
+        }
+        map
+    });
+    map.unwrap_or_else(|| {
+        crate::log("legacy input: no keyboard layout");
+        HashMap::new()
+    })
+}
+
+/// Types `text` key by key, each character with the modifiers it needs. enigo's `Key::Unicode`
+/// presses the key alone: "A" would come out as "a", "!" as "1", and whatever it does not find as
+/// "a". Characters that are on no key go out as text, which password fields drop.
+pub fn type_keys<K: Keyboard + ?Sized>(e: &mut K, text: &str) -> InputResult<()> {
+    // at the login window `Legacy` looks the keys up itself
+    let layout = (!super::console::root()).then(layout);
+    for c in text.chars() {
+        match (c, layout.as_ref().map(|l| l.get(&c))) {
+            ('\n' | '\r', _) => e.key(Key::Return, Direction::Click)?,
+            ('\t', _) => e.key(Key::Tab, Direction::Click)?,
+            (c, None) => e.key(Key::Unicode(c), Direction::Click)?,
+            (_, Some(Some(s))) => s.press(e)?,
+            (c, Some(None)) => e.text(&c.to_string())?,
+        }
+    }
+    Ok(())
 }
 
 impl Keyboard for Legacy {
@@ -254,17 +324,66 @@ impl Mouse for Legacy {
 
 #[cfg(test)]
 mod tests {
-    /// The keyboard layout of the test Mac has the plain letters and digits.
+    use super::*;
+
+    /// Takes the keys like enigo would post them.
+    #[derive(Default)]
+    struct Keys(Vec<(u16, bool)>);
+
+    impl Keyboard for Keys {
+        fn fast_text(&mut self, text: &str) -> InputResult<Option<()>> {
+            panic!("{text:?} went out as text, password fields drop that");
+        }
+        fn key(&mut self, key: Key, direction: Direction) -> InputResult<()> {
+            self.raw(u16::try_from(key).unwrap(), direction)
+        }
+        fn raw(&mut self, key_code: u16, direction: Direction) -> InputResult<()> {
+            if direction != Direction::Release {
+                self.0.push((key_code, true));
+            }
+            if direction != Direction::Press {
+                self.0.push((key_code, false));
+            }
+            Ok(())
+        }
+    }
+
+    /// What macOS makes of these keys.
+    fn typed(keys: &Keys) -> String {
+        let (mut shift, mut option, mut dead, mut text) = (false, false, 0, String::new());
+        with_layout(|t| {
+            for &(key_code, down) in &keys.0 {
+                match key_code {
+                    SHIFT => shift = down,
+                    OPTION => option = down,
+                    _ if down => text += &t.key(key_code, shift, option, &mut dead),
+                    _ => {}
+                }
+            }
+        });
+        text
+    }
+
     #[test]
-    fn layout_has_letters_and_digits() {
-        let map = super::layout();
-        if map.is_empty() {
+    fn keys_give_the_text_they_were_pressed_for() {
+        let layout = layout();
+        if layout.is_empty() {
             return; // no window server session (headless CI)
         }
-        for c in ['a', 'x', '1', 'A'] {
-            assert!(map.contains_key(&c), "{c}");
+        // all of ASCII that the layout has, in one go: dead keys must not join the next character
+        let ascii: String = (' '..='~').filter(|c| layout.contains_key(c)).collect();
+        for c in ['a', 'x', '1', 'A', 'Z', '!', '?'] {
+            assert!(ascii.contains(c), "{c}");
         }
-        assert!(map[&'A'].shift);
-        assert!(!map[&'a'].shift);
+        let password = format!("{ascii}aA");
+        let mut keys = Keys::default();
+        type_keys(&mut keys, &password).unwrap();
+        assert_eq!(typed(&keys), password);
+        // and everything else on the keyboard (umlauts, option characters)
+        for c in layout.keys() {
+            let mut keys = Keys::default();
+            type_keys(&mut keys, &c.to_string()).unwrap();
+            assert_eq!(typed(&keys), c.to_string());
+        }
     }
 }

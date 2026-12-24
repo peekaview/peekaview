@@ -129,8 +129,10 @@ pub type Sink = Box<dyn Fn(Vec<u8>, bool) + Send + Sync>;
 
 struct Ctx {
     sink: Sink,
-    /// set when the encoder dropped a frame – the next one must be a keyframe
+    /// set when a frame was lost in the encoder – the next one must be a keyframe
     broken: Arc<AtomicBool>,
+    /// set when the rate control left a frame out
+    left_out: Arc<AtomicBool>,
 }
 
 pub struct VtEncoder {
@@ -142,6 +144,8 @@ pub struct VtEncoder {
     pub height: usize,
     started: Instant,
     broken: Arc<AtomicBool>,
+    left_out: Arc<AtomicBool>,
+    fps: i32,
 }
 
 // The session is only driven from behind a Mutex; VideoToolbox itself is thread safe.
@@ -183,7 +187,8 @@ unsafe fn apply_bitrate(session: CFTypeRef, bitrate: u32) {
 impl VtEncoder {
     pub fn new(width: usize, height: usize, fps: u32, bitrate: u32, sink: Sink) -> Option<Self> {
         let broken = Arc::new(AtomicBool::new(false));
-        let ctx = Box::into_raw(Box::new(Ctx { sink, broken: broken.clone() }));
+        let left_out = Arc::new(AtomicBool::new(false));
+        let ctx = Box::into_raw(Box::new(Ctx { sink, broken: broken.clone(), left_out: left_out.clone() }));
         unsafe {
             // low-latency rate control first, the normal hardware encoder as fallback
             let mut session: CFTypeRef = ptr::null();
@@ -235,16 +240,28 @@ impl VtEncoder {
                 height,
                 started: Instant::now(),
                 broken,
+                left_out,
+                fps: fps as i32,
             })
         }
     }
 
-    /// New target bitrate (bit/s), e.g. when the network gets slower or faster.
-    pub fn set_bitrate(&mut self, bitrate: u32) {
+    /// New target bitrate (bit/s) and frame rate, e.g. when the network gets slower or faster.
+    pub fn set_rate(&mut self, bitrate: u32, fps: f64) {
+        let fps = fps.round() as i32;
+        if fps != self.fps {
+            unsafe { set_owned(self.session, kVTCompressionPropertyKey_ExpectedFrameRate, number_i32(fps)) };
+            self.fps = fps;
+        }
         if bitrate != self.bitrate {
             unsafe { apply_bitrate(self.session, bitrate) };
             self.bitrate = bitrate;
         }
+    }
+
+    /// Did the rate control leave a frame out since the last call?
+    pub fn take_left_out(&self) -> bool {
+        self.left_out.swap(false, Ordering::Relaxed)
     }
 
     /// Size of a CVPixelBuffer.
@@ -300,7 +317,8 @@ impl VtEncoder {
             pts,
             CM_TIME_INVALID,
             props,
-            ptr::null_mut(),
+            // told back to output_callback
+            key as usize as *mut c_void,
             ptr::null_mut(),
         );
         if status != 0 {
@@ -322,8 +340,15 @@ impl Drop for VtEncoder {
     }
 }
 
-extern "C" fn output_callback(refcon: *mut c_void, _src: *mut c_void, status: OSStatus, flags: u32, sample: CFTypeRef) {
+extern "C" fn output_callback(refcon: *mut c_void, wanted_key: *mut c_void, status: OSStatus, flags: u32, sample: CFTypeRef) {
     let ctx = unsafe { &*(refcon as *const Ctx) };
+    // Left out by the rate control to keep to the bitrate: the next frame builds on the last one
+    // that went out, nothing is missing. (A keyframe here would be large, cost the next frames
+    // and so end in keyframes only.) Unless this was to be the keyframe itself.
+    if status == 0 && flags & FRAME_DROPPED != 0 && wanted_key.is_null() {
+        ctx.left_out.store(true, Ordering::Relaxed);
+        return;
+    }
     if status != 0 || sample.is_null() || flags & FRAME_DROPPED != 0 {
         ctx.broken.store(true, Ordering::Relaxed);
         return;
@@ -419,6 +444,49 @@ mod tests {
         fn CVPixelBufferGetBytesPerRow(pb: CFTypeRef) -> usize;
     }
 
+    /// A BGRA buffer, `color(x, y)` = [b, g, r].
+    fn picture(w: usize, h: usize, color: impl Fn(usize, usize) -> [u8; 3]) -> CFTypeRef {
+        unsafe {
+            let mut pb: CFTypeRef = ptr::null();
+            assert_eq!(CVPixelBufferCreate(ptr::null(), w, h, u32::from_be_bytes(*b"BGRA"), ptr::null(), &mut pb), 0);
+            CVPixelBufferLockBaseAddress(pb, 0);
+            let base = CVPixelBufferGetBaseAddress(pb);
+            let stride = CVPixelBufferGetBytesPerRow(pb);
+            for y in 0..h {
+                for x in 0..w {
+                    let [b, g, r] = color(x, y);
+                    (base.add(y * stride + x * 4) as *mut [u8; 4]).write([b, g, r, 255]);
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, 0);
+            pb
+        }
+    }
+
+    /// Too much motion for the bitrate: the encoder leaves frames out. That must not make the next
+    /// one a keyframe – they are large, cost the frames after them, and only keyframes went out.
+    #[test]
+    fn frames_left_out_bring_no_keyframes() {
+        let (w, h) = (640usize, 480usize);
+        let keys = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let sink = keys.clone();
+        let mut enc = VtEncoder::new(w, h, 30, 150_000, Box::new(move |_, k| sink.lock().unwrap().push(k))).expect("session");
+        let mut left_out = 0;
+        for i in 0..45usize {
+            let pb = picture(w, h, |x, y| [((x / 4 + i * 7) * (y / 4 + i * 3) * 2654435761 >> 13) as u8; 3]);
+            unsafe {
+                enc.encode(pb, i == 0);
+                CFRelease(pb);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            left_out += enc.take_left_out() as usize;
+        }
+        drop(enc); // flushes
+        let keys = keys.lock().unwrap();
+        assert!(left_out > 0, "the bitrate was enough for everything: nothing tested");
+        assert_eq!(keys.iter().filter(|k| **k).count(), 1, "keyframes: {keys:?}");
+    }
+
     /// Encodes synthetic BGRA frames; set PV_DUMP=path to write the Annex B stream for inspection.
     #[test]
     fn encodes_annex_b_with_parameter_sets() {
@@ -427,22 +495,8 @@ mod tests {
         let sink_out = out.clone();
         let mut enc = VtEncoder::new(w, h, 30, 4_000_000, Box::new(move |d, k| sink_out.lock().unwrap().push((d, k)))).expect("session");
         for i in 0..30usize {
+            let pb = picture(w, h, |x, y| [(x + i * 8) as u8, y as u8, (i * 20) as u8]);
             unsafe {
-                let mut pb: CFTypeRef = ptr::null();
-                assert_eq!(CVPixelBufferCreate(ptr::null(), w, h, u32::from_be_bytes(*b"BGRA"), ptr::null(), &mut pb), 0);
-                CVPixelBufferLockBaseAddress(pb, 0);
-                let base = CVPixelBufferGetBaseAddress(pb);
-                let stride = CVPixelBufferGetBytesPerRow(pb);
-                for y in 0..h {
-                    for x in 0..w {
-                        let p = base.add(y * stride + x * 4);
-                        *p = (x + i * 8) as u8;
-                        *p.add(1) = y as u8;
-                        *p.add(2) = (i * 20) as u8;
-                        *p.add(3) = 255;
-                    }
-                }
-                CVPixelBufferUnlockBaseAddress(pb, 0);
                 enc.encode(pb, i == 0 || i == 20);
                 CFRelease(pb);
             }

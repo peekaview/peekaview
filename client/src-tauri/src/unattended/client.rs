@@ -34,14 +34,14 @@ pub fn request(req: &Request) -> Result<Response, String> {
 pub fn status() -> Status {
     let installed = super::install::installed();
     match request(&Request::Status {}) {
-        Ok(Response::Status { version, .. }) => Status { installed: true, running: true, version: Some(version) },
-        _ => Status { installed, running: false, version: None },
+        Ok(Response::Status { version, locked, .. }) => Status { installed: true, running: true, version: Some(version), locked },
+        _ => Status { installed, ..Default::default() },
     }
 }
 
-/// Strg+Alt+Entf through the service (only the SYSTEM helper is allowed to ask).
-pub fn sas() -> Result<(), String> {
-    match request(&Request::Sas {})? {
+/// Asks the service to do something.
+pub fn ask(req: &Request) -> Result<(), String> {
+    match request(req)? {
         Response::Ok {} => Ok(()),
         Response::Error { message } => Err(message),
         _ => Err("Unerwartete Antwort des Dienstes.".into()),

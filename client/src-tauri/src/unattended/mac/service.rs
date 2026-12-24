@@ -15,11 +15,13 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use crate::pin_guard;
+
 use super::{
     super::{
-        log,
+        init_pin_guard, locked_links, log,
         protocol::{self, Caller, Request, Response},
-        store, VERSION,
+        store, unlock_link, VERSION,
     },
     peer,
     restart::{self, Plan},
@@ -42,6 +44,7 @@ pub fn run() -> Result<(), String> {
     }
     // nothing the daemon creates is for others, unless set explicitly
     unsafe { libc::umask(0o077) };
+    init_pin_guard();
     let _ = std::fs::remove_file(SOCKET);
     let listener = UnixListener::bind(SOCKET).map_err(|e| format!("{SOCKET}: {e}"))?;
     // everyone may connect (agents run as the signed-in user); every request is checked
@@ -64,10 +67,7 @@ pub fn run() -> Result<(), String> {
 fn caller(stream: &UnixStream) -> Caller {
     let Ok(p) = peer::of(stream.as_raw_fd()) else { return Caller::default() };
     let installed = p.path().is_some_and(|path| path.starts_with(super::app_copy()));
-    // the signature check is the expensive part: only when the rest fits
-    let console = peer::console_uid();
-    let agent = installed && console == Some(p.uid) && protocol::is_agent(p.signed_like_us(), installed, p.uid, console);
-    Caller { root: p.uid == 0, agent }
+    protocol::identify(p.signed_like_us(), installed, p.uid, peer::console_uid())
 }
 
 fn serve(mut stream: UnixStream) {
@@ -75,10 +75,7 @@ fn serve(mut stream: UnixStream) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let request = protocol::read::<Request>(&mut stream);
     let response = match request {
-        Ok(req) if !protocol::permitted(&req, caller(&stream)) => {
-            crate::log(&format!("service socket: {req:?} not allowed"));
-            Response::Error { message: "Nicht erlaubt.".into() }
-        }
+        // (asked often, open to everybody: no need to check the signature)
         Ok(Request::Status {}) => {
             let (filevault, authrestart) = filevault();
             Response::Status {
@@ -86,12 +83,35 @@ fn serve(mut stream: UnixStream) {
                 helper: now().saturating_sub(AGENT_SEEN.load(Ordering::Relaxed)) < 20,
                 session: 0,
                 rooms: store::get().rooms.len() as u32,
+                locked: locked_links(),
                 filevault,
                 authrestart,
             }
         }
+        Ok(req) if !protocol::permitted(&req, caller(&stream)) => {
+            crate::log(&format!("service socket: {req:?} not allowed"));
+            Response::Error { message: "Nicht erlaubt.".into() }
+        }
         Ok(Request::Reload {}) => {
             store::reload();
+            Response::Ok {}
+        }
+        // (the agent asks for the links every few seconds; a share through one that is gone ends)
+        Ok(Request::Withdraw { rooms }) => match store::withdraw(&rooms) {
+            Ok(()) => {
+                log::event("–", "–", &format!("Links zurückgezogen ({} übrig)", store::get().rooms.len()));
+                Response::Ok {}
+            }
+            Err(message) => Response::Error { message },
+        },
+        Ok(Request::Unlock { room }) => {
+            unlock_link(&room);
+            Response::Ok {}
+        }
+        Ok(Request::PinGate { room }) => Response::PinGate { gate: pin_guard::gate(&room) },
+        Ok(Request::PinWrong { room }) => Response::PinWrong { failure: pin_guard::failure(&room) },
+        Ok(Request::PinRight { room }) => {
+            pin_guard::success(&room);
             Response::Ok {}
         }
         Ok(Request::Links {}) => {

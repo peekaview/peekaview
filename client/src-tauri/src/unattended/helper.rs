@@ -13,6 +13,8 @@ use tauri::AppHandle;
 use super::{log, store};
 
 pub fn start(app: &AppHandle) {
+    #[cfg(target_os = "windows")]
+    super::init_pin_guard();
     let links = store::get();
     crate::log(&format!(
         "helper: {} links, screen recording: {}, accessibility: {}",

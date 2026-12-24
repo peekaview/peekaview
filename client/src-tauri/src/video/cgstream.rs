@@ -75,7 +75,7 @@ impl CgStream {
             if unsafe { CVPixelBufferCreateWithIOSurface(std::ptr::null(), surface, std::ptr::null(), &mut pb) } != 0 || pb.is_null() {
                 return;
             }
-            state.lock().unwrap().frame(pb);
+            EncState::frame(&state, pb);
             unsafe { CFRelease(pb) };
         });
         unsafe {

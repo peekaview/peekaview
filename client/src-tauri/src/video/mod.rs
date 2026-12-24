@@ -40,6 +40,17 @@ const MAX_W: f64 = 2560.0;
 const MAX_H: f64 = 1600.0;
 /// minimum gap between two requested keyframes
 const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(500);
+/// A slow network first costs frames per second, down to this many – each frame stays as sharp
+/// as at full speed (as VNC does it: fewer pictures, not blurrier ones). Only below it does the
+/// picture get less sharp.
+const MIN_FPS: f64 = 5.0;
+/// After a change the still picture is encoded this many times more: with nothing moving the
+/// encoder spends those frames on detail, so text comes out sharp after scrolling.
+const REFINE: u8 = 3;
+/// gap between two captured frames
+const FRAME: Duration = Duration::from_nanos(1_000_000_000 / FPS as u64);
+/// Captured frames come a few milliseconds early or late: this much too early still counts as due.
+const SLACK: Duration = Duration::from_millis(8);
 
 /// What a pipeline shares with the rest of the session: requests from the viewers (keyframe,
 /// size they display, bitrate their network takes) and counters for the statistics.
@@ -68,6 +79,7 @@ pub struct StreamCtl {
 }
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 impl StreamCtl {
     pub fn new(slot: u8, visible: bool) -> std::sync::Arc<Self> {
@@ -94,6 +106,17 @@ impl StreamCtl {
         (base_bitrate(w, h) * rate).max(250_000.0) as u32
     }
 
+    /// Frames per second the network allows (see [`MIN_FPS`]) – the encoder has to know them, else
+    /// it gives each frame only its share of [`FPS`] frames.
+    pub fn frame_rate(&self) -> f64 {
+        frame_rate(self.rate.load(Ordering::Relaxed))
+    }
+
+    /// Gap between two encoded frames at that rate.
+    pub fn frame_interval(&self) -> Duration {
+        Duration::from_secs_f64(1.0 / self.frame_rate())
+    }
+
     /// The pipeline sent an encoded frame.
     pub fn sent(&self, bytes: usize, w: usize, h: usize) {
         self.bytes.fetch_add(bytes as u64, Ordering::Relaxed);
@@ -104,6 +127,65 @@ impl StreamCtl {
     pub fn encode_time(&self, d: std::time::Duration) {
         self.encode_us.fetch_add(d.as_micros() as u64, Ordering::Relaxed);
         self.encoded.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Frames per second for the network's share of the bitrate (per mille): they fall with the
+/// bitrate, so the bits per frame stay the same – down to [`MIN_FPS`].
+fn frame_rate(rate: u32) -> f64 {
+    let share = rate.clamp(100, 1000) as f64 / 1000.0;
+    (FPS as f64 * share).clamp(MIN_FPS, FPS as f64)
+}
+
+/// When a pipeline encodes. At full rate every change goes out right away: the capture itself keeps
+/// to [`FPS`]. On a slower network changes go out once per [`frame_interval`]; one coming sooner is
+/// held back until its time has come. Then the still picture follows [`REFINE`] more times.
+#[derive(Default)]
+pub struct Pacer {
+    last: Option<Instant>,
+    /// when the next frame is due
+    next: Option<Instant>,
+    pending: bool,
+    refine: u8,
+}
+
+impl Pacer {
+    /// A new picture: encode it now (true) or hold it back for [`Pacer::due`].
+    pub fn changed(&mut self, now: Instant, interval: Duration) -> bool {
+        self.refine = REFINE;
+        self.pending = interval > FRAME && self.next.is_some_and(|t| now + SLACK < t);
+        !self.pending
+    }
+
+    /// Asked periodically: encode the last picture again now – a change held back, or the still
+    /// picture once more to sharpen it.
+    pub fn due(&mut self, now: Instant, interval: Duration) -> bool {
+        let Some(last) = self.last else { return false };
+        if self.pending {
+            return self.next.is_none_or(|t| now >= t);
+        }
+        // still: the capture had the time to bring another picture and did not
+        if self.refine > 0 && now.duration_since(last) >= interval + FRAME {
+            self.refine -= 1;
+            return true;
+        }
+        false
+    }
+
+    /// The last picture went to the encoder (keyframes and repeats included).
+    pub fn encoded(&mut self, now: Instant, interval: Duration) {
+        // counted from when the frame was due: going out a little early or late does not add up
+        let due = self.next.filter(|&t| t <= now + SLACK && now < t + interval).unwrap_or(now);
+        self.next = Some(due + interval);
+        self.last = Some(now);
+        self.pending = false;
+    }
+
+    /// The encoder left the last picture out to keep to its bitrate: it goes again when the next
+    /// frame is due, unless a newer one comes first.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn left_out(&mut self) {
+        self.pending = true;
     }
 }
 
@@ -200,6 +282,104 @@ pub fn packet(slot: u8, annex_b: &[u8], key: bool, w: usize, h: usize) -> Vec<u8
 
 #[cfg(test)]
 mod tests {
+    use super::{frame_rate, Pacer, FPS, MIN_FPS, REFINE};
+    use std::time::{Duration, Instant};
+
+    /// The network's share of the bitrate costs frames first: the bits per frame stay the same
+    /// down to MIN_FPS.
+    #[test]
+    fn slower_network_fewer_frames() {
+        assert_eq!(frame_rate(1000), FPS as f64);
+        assert_eq!(frame_rate(500), FPS as f64 / 2.0);
+        assert_eq!(frame_rate(100), MIN_FPS, "never below MIN_FPS");
+        assert_eq!(frame_rate(5000), FPS as f64, "never above FPS");
+    }
+
+    /// A change sooner than the frame gap waits for it, the still picture follows REFINE times,
+    /// then nothing until the next change.
+    #[test]
+    fn pacer_holds_back_and_refines() {
+        let gap = Duration::from_millis(100);
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut p = Pacer::default();
+        assert!(!p.due(t0, gap), "nothing encoded yet: nothing to repeat");
+        assert!(p.changed(t0, gap));
+        p.encoded(t0, gap);
+        assert!(!p.changed(at(30), gap), "too soon: held back");
+        assert!(!p.due(at(60), gap));
+        assert!(p.due(at(100), gap), "the held-back change, as soon as its time has come");
+        p.encoded(at(100), gap);
+        assert!(!p.due(at(200), gap), "the next picture may still come: not sharpened yet");
+        let mut repeats = 0;
+        let mut t = 100;
+        for _ in 0..10 {
+            t += 150;
+            if p.due(at(t), gap) {
+                repeats += 1;
+                p.encoded(at(t), gap);
+            }
+        }
+        assert_eq!(repeats, REFINE, "the still picture REFINE times, then rest");
+        // a new change starts over
+        t += 100;
+        assert!(p.changed(at(t), gap));
+        p.encoded(at(t), gap);
+        // left out by the encoder: again when the next frame is due
+        p.left_out();
+        assert!(!p.due(at(t + 60), gap));
+        assert!(p.due(at(t + 100), gap));
+    }
+
+    /// Ten seconds of motion as on the Mac: a new picture every 1/FPS s, up to `jitter` ms early
+    /// or late, and `due` asked every 30 ms. Returns encoded frames per second and the mean delay
+    /// of a picture in ms.
+    fn motion(rate: u32, jitter: f64, seed: u64) -> (f64, f64) {
+        let interval = Duration::from_secs_f64(1.0 / frame_rate(rate));
+        let mut x = seed * 7919 + 13;
+        let mut random = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let phase = random() * 30.0;
+        let mut events: Vec<(f64, bool)> = (0..10 * FPS).map(|i| (10.0 + i as f64 * 1000.0 / FPS as f64 + (random() * 2.0 - 1.0) * jitter, true)).collect();
+        events.extend((0..333).map(|i| (10.0 + phase + i as f64 * 30.0, false)));
+        events.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (t0, mut p) = (Instant::now(), Pacer::default());
+        let (mut encoded, mut delay, mut newest) = (0, 0.0, 0.0);
+        for (ms, picture) in events {
+            let now = t0 + Duration::from_secs_f64(ms / 1000.0);
+            if picture {
+                newest = ms;
+            }
+            if if picture { p.changed(now, interval) } else { p.due(now, interval) } {
+                p.encoded(now, interval);
+                encoded += 1;
+                delay += ms - newest;
+            }
+        }
+        (encoded as f64 / 10.0, delay / encoded as f64)
+    }
+
+    /// Captured frames never come exactly 1/FPS s apart. At full rate that must cost neither
+    /// frames nor time, on a slower network not more frames than the network does.
+    #[test]
+    fn uneven_capture_costs_no_frames() {
+        for seed in 1..=20 {
+            for jitter in [0.0, 1.0, 3.0] {
+                let (fps, delay) = motion(1000, jitter, seed);
+                assert_eq!((fps, delay), (FPS as f64, 0.0), "full rate, {jitter} ms uneven");
+                for rate in [950, 750, 500, 250] {
+                    let (fps, _) = motion(rate, jitter, seed);
+                    let wanted = FPS as f64 * rate as f64 / 1000.0;
+                    assert!((fps - wanted).abs() < 0.08 * wanted, "rate {rate}, {jitter} ms uneven: {fps} fps, not {wanted}");
+                }
+            }
+        }
+    }
+
     /// White, black, blue, yellow bars (BGRA) come out as BT.709 studio-range YCbCr – also when
     /// halved in size.
     #[test]

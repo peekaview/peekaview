@@ -127,6 +127,27 @@ pub fn reload() {
     *CACHE.lock().unwrap() = None;
 }
 
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+pub fn write(s: &Store) -> Result<(), String> {
+    let path = path();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// The service gives links up (ids), for good.
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+pub fn withdraw(ids: &[String]) -> Result<(), String> {
+    write(&without(get(), ids))?;
+    reload();
+    Ok(())
+}
+
+fn without(mut s: Store, ids: &[String]) -> Store {
+    s.rooms.retain(|r| !ids.contains(&r.id));
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +182,16 @@ mod tests {
         assert!(r.screens.is_empty());
         assert!(r.desktop);
         assert_eq!(r.name, "BüroPC");
+    }
+
+    #[test]
+    fn withdrawn_links_are_gone_the_others_stay() {
+        let mut other = room(true, true, true);
+        other.id = "r2".into();
+        let s = sanitize("PC", &["wss://relay.example".into()], vec![room(true, true, true), other]);
+        let left = without(s, &["r1".into(), "unknown".into()]);
+        assert_eq!(left.rooms.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["r2"]);
+        assert_eq!((left.name.as_str(), left.relays.len()), ("PC", 1));
     }
 
     #[test]

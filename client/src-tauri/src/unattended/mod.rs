@@ -43,7 +43,12 @@ pub const SERVICE_NAME: &str = "PeekaViewService";
 pub const SERVICE_DISPLAY: &str = "PeekaView Fernzugriff";
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub const PIPE: &str = r"\\.\pipe\peekaview-service";
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Which build this is: every build of the app offers to update a service from another one. (The
+/// version number alone stays the same from build to build.)
+pub const VERSION: &str = match option_env!("GITHUB_SHA") {
+    Some(commit) => commit,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -140,6 +145,33 @@ pub fn run_role(role: &Role) -> Option<i32> {
     }
 }
 
+// ------------------------------------------------------------------ wrong PINs
+
+/// The service counts wrong PINs in a file of its own, next to the links, tells the app which links
+/// are locked and unlocks them again. The Windows helper counts in the same file; the macOS agent
+/// may not write there and asks the daemon (see `pin_guard`).
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+pub fn init_pin_guard() {
+    crate::pin_guard::init(&data_dir().join("pin_guard.json"), |id| log::event(&link_name(id), "–", "Link nach zu vielen falschen PINs gesperrt"));
+}
+
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+fn link_name(id: &str) -> String {
+    store::get().rooms.iter().find(|r| r.id == id).map(|r| r.name.clone()).unwrap_or_default()
+}
+
+/// The links of the service (ids) that are locked.
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+fn locked_links() -> Vec<String> {
+    store::get().rooms.into_iter().map(|r| r.id).filter(|id| crate::pin_guard::locked(id)).collect()
+}
+
+#[cfg_attr(not(any(target_os = "windows", target_os = "macos")), allow(dead_code))]
+fn unlock_link(id: &str) {
+    crate::pin_guard::reset(id);
+    log::event(&link_name(id), "–", "Link entsperrt");
+}
+
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 /// Pause before the service starts its helper again after `failures` failed starts or crashes.
 pub fn backoff(failures: u32) -> std::time::Duration {
@@ -154,6 +186,8 @@ pub struct Status {
     pub installed: bool,
     pub running: bool,
     pub version: Option<String>,
+    /// links (ids) locked after too many wrong PINs
+    pub locked: Vec<String>,
 }
 
 pub fn status() -> Status {
@@ -227,6 +261,35 @@ pub fn restart(user: Option<String>, password: Option<String>) -> Result<(), Str
     }
 }
 
+/// One request to the service.
+#[allow(unused_variables)]
+fn ask(request: &protocol::Request) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    return client::ask(request);
+    #[cfg(target_os = "macos")]
+    return mac::client::ask(request);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    Err(UNAVAILABLE.into())
+}
+
+/// The links (ids) the service has locked after too many wrong PINs.
+pub fn locked(rooms: &[crate::rooms::Room]) -> Vec<String> {
+    if rooms.iter().any(|r| r.unattended) {
+        status().locked
+    } else {
+        vec![]
+    }
+}
+
+/// Unlocks a link in the service, if it is locked there.
+pub fn unlock(room: &crate::rooms::Room) -> Result<(), String> {
+    if locked(std::slice::from_ref(room)).contains(&room.id) {
+        ask(&protocol::Request::Unlock { room: room.id.clone() })
+    } else {
+        Ok(())
+    }
+}
+
 /// Does the running service take care of the link (then the app does not wait in it as well)?
 pub fn served_by_service(room: &crate::rooms::Room) -> bool {
     room.unattended && AVAILABLE && !helper() && status().running
@@ -267,39 +330,72 @@ pub async fn unattended_set(app: AppHandle, id: String, on: bool) -> Result<(), 
         let _ = crate::rooms::set_unattended(&app, &id, before);
         return Err(e);
     }
-    crate::p2p::lobby::sync(&app, true);
-    let _ = tauri::Emitter::emit(&app, "rooms", crate::rooms::all(&app).iter().map(|r| r.view()).collect::<Vec<_>>());
+    crate::rooms_changed(&app);
     Ok(())
 }
 
-/// After a link changed in the app (PIN, renewed, deleted, remote access off): if that changes
-/// what the service serves, hand the links over again (UAC prompt) – the service must never keep
-/// serving a link that was switched off.
+/// After a link changed in the app (PIN, renewed, deleted, remote access off): the service must
+/// not keep serving the old one. It gives it up right away, which needs no administrator; handing
+/// over the new version, or removing a service without links, does (UAC prompt). If that is
+/// declined, the link is reachable only while signed in, and says so.
 pub fn links_changed(app: &AppHandle, before: &[crate::rooms::Room]) {
     if !AVAILABLE || helper() {
         return;
     }
     let after = crate::rooms::all(app);
-    if same_links(before, &after) {
+    let Changes { gone, new } = changes(before, &after);
+    if gone.is_empty() && new.is_empty() {
         return;
     }
     let any = !store::sanitize("", &[], after).rooms.is_empty();
     let Ok(dir) = app.path().app_data_dir() else { return };
+    let app = app.clone();
     std::thread::spawn(move || {
-        if status().installed {
-            if let Err(e) = setup(any, &dir) {
-                crate::log(&format!("unattended: links not handed over – {e}"));
+        if !status().installed {
+            return;
+        }
+        let withdrawn = gone.is_empty() || ask(&protocol::Request::Withdraw { rooms: gone }).inspect_err(|e| crate::log(&format!("unattended: links not withdrawn – {e}"))).is_ok();
+        if withdrawn && new.is_empty() && any {
+            return;
+        }
+        let Err(e) = setup(any, &dir) else { return };
+        crate::log(&format!("unattended: links not handed over – {e}"));
+        if !withdrawn {
+            notify(&app, "PeekaView: Alter Link noch gültig", "Der Dienst hat die Änderung nicht bekommen und hält den bisherigen Link weiter bereit. Schalte unter Feste Links „Auch ohne Anmeldung“ einmal um und bestätige die Abfrage.");
+        } else if !new.is_empty() {
+            for id in &new {
+                let _ = crate::rooms::set_unattended(&app, id, false);
             }
+            crate::rooms_changed(&app);
+            notify(&app, "PeekaView: Zugriff ohne Anmeldung ist aus", "Der geänderte Link ist nur erreichbar, solange du angemeldet bist. Unter Feste Links kannst du „Auch ohne Anmeldung“ wieder einschalten.");
         }
     });
 }
 
-/// Would the service serve the same links (same secrets, keys, PINs)?
-fn same_links(a: &[crate::rooms::Room], b: &[crate::rooms::Room]) -> bool {
-    let served = |rooms: &[crate::rooms::Room]| -> Vec<String> {
-        store::sanitize("", &[], rooms.to_vec()).rooms.iter().map(|r| serde_json::to_string(r).unwrap_or_default()).collect()
+fn notify(app: &AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+/// What a change in the app means for the service.
+#[derive(Debug, PartialEq)]
+struct Changes {
+    /// links (ids) it holds in a version that is no longer right
+    gone: Vec<String>,
+    /// links (ids) it has to be given
+    new: Vec<String>,
+}
+
+/// Compares what decides who gets in: the link, its key and its PIN. (A new name alone is no
+/// reason to ask for an administrator.)
+fn changes(before: &[crate::rooms::Room], after: &[crate::rooms::Room]) -> Changes {
+    let served = |rooms: &[crate::rooms::Room]| -> Vec<(String, String)> {
+        let access = |r: &crate::rooms::Room| json!([r.secret, r.key, r.pin]).to_string();
+        store::sanitize("", &[], rooms.to_vec()).rooms.iter().map(|r| (r.id.clone(), access(r))).collect()
     };
-    served(a) == served(b)
+    let (before, after) = (served(before), served(after));
+    let missing = |a: &[(String, String)], b: &[(String, String)]| a.iter().filter(|r| !b.contains(r)).map(|r| r.0.clone()).collect();
+    Changes { gone: missing(&before, &after), new: missing(&after, &before) }
 }
 
 /// The elevated step: install / update the service with the links, or remove it.
@@ -345,26 +441,46 @@ mod tests {
         assert_eq!(role_from_args(&args(&["--helper", "--service"])), Role::App);
     }
 
-    #[test]
-    fn only_served_links_count_as_changes() {
-        use crate::rooms::{Pin, Room};
-        let room = |unattended: bool, secret: &str| Room {
+    fn room(unattended: bool, secret: &str) -> crate::rooms::Room {
+        crate::rooms::Room {
             id: "r".into(),
             name: "Büro".into(),
             secret: secret.into(),
             key: "11".repeat(32),
-            pin: Some(Pin { salt: "c2FsdA==".into(), key: "a2V5".into() }),
+            pin: Some(crate::rooms::Pin { salt: "c2FsdA==".into(), key: "a2V5".into() }),
             remote: true,
             unattended,
             apps: vec![],
             desktop: false,
             screens: vec![],
-        };
-        let a = room(true, "AbCdEfGhIjKlMnOpQrStUv");
-        assert!(same_links(std::slice::from_ref(&a), std::slice::from_ref(&a)));
-        assert!(!same_links(std::slice::from_ref(&a), &[room(true, "ZZCdEfGhIjKlMnOpQrStUv")]), "renewed");
-        assert!(!same_links(std::slice::from_ref(&a), &[]), "deleted");
-        assert!(same_links(&[room(false, "AbCdEfGhIjKlMnOpQrStUv")], &[room(false, "ZZCdEfGhIjKlMnOpQrStUv")]), "not served at all");
+        }
+    }
+
+    #[test]
+    fn the_service_gives_up_what_changed() {
+        let ids = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let old = room(true, "AbCdEfGhIjKlMnOpQrStUv");
+        let change = |after: &[crate::rooms::Room]| changes(std::slice::from_ref(&old), after);
+        // renewed, another PIN: the old version goes, the new one has to be handed over
+        assert_eq!(change(&[room(true, "ZZCdEfGhIjKlMnOpQrStUv")]), Changes { gone: ids(&["r"]), new: ids(&["r"]) });
+        let mut pin = old.clone();
+        pin.pin.as_mut().unwrap().key = "bmV1".into();
+        assert_eq!(change(&[pin]), Changes { gone: ids(&["r"]), new: ids(&["r"]) });
+        // deleted, remote access off: nothing new, so nobody is asked for an administrator
+        assert_eq!(change(&[]), Changes { gone: ids(&["r"]), new: vec![] });
+        let mut off = old.clone();
+        off.remote = false;
+        assert_eq!(change(&[off]), Changes { gone: ids(&["r"]), new: vec![] });
+    }
+
+    #[test]
+    fn other_changes_do_not_concern_the_service() {
+        let none = Changes { gone: vec![], new: vec![] };
+        let old = room(true, "AbCdEfGhIjKlMnOpQrStUv");
+        let mut renamed = old.clone();
+        renamed.name = "Werkstatt".into();
+        assert_eq!(changes(std::slice::from_ref(&old), &[renamed]), none);
+        assert_eq!(changes(&[room(false, "AbCdEfGhIjKlMnOpQrStUv")], &[room(false, "ZZCdEfGhIjKlMnOpQrStUv")]), none, "not served at all");
     }
 
     #[test]

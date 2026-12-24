@@ -109,16 +109,8 @@ pub(crate) fn new_enigo() -> Result<Enigo, enigo::NewConError> {
 fn type_text(e: &mut dyn Device, text: &str) {
     #[cfg(target_os = "macos")]
     if crate::unattended::helper() {
-        for c in text.chars() {
-            let result = match c {
-                '\n' | '\r' => e.key(Key::Return, Direction::Click),
-                '\t' => e.key(Key::Tab, Direction::Click),
-                c => e.key(Key::Unicode(c), Direction::Click).or_else(|_| e.text(&c.to_string())),
-            };
-            if let Err(err) = result {
-                crate::log(&format!("control: cannot type ({err})"));
-                return;
-            }
+        if let Err(err) = crate::unattended::mac::legacy::type_keys(e, text) {
+            crate::log(&format!("control: cannot type ({err})"));
         }
         return;
     }
@@ -388,36 +380,23 @@ fn app_switch_dropped(window: bool, modified: bool, key: &str) -> bool {
     window && modified && matches!(key, "Tab" | "Escape" | " ")
 }
 
-/// Ctrl+Cmd+Q did not lock (no keyboard attached, shortcut changed …): login.framework.
-fn mac_lock_fallback() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        for _ in 0..6 {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            if crate::lock::locked() {
-                return Ok(());
-            }
-        }
-        type Lock = unsafe extern "C" fn() -> i32;
-        unsafe {
-            let lib = libc::dlopen(c"/System/Library/PrivateFrameworks/login.framework/Versions/Current/login".as_ptr(), libc::RTLD_LAZY);
-            if !lib.is_null() {
-                let f = libc::dlsym(lib, c"SACLockScreenImmediate".as_ptr());
-                if !f.is_null() {
-                    let lock: Lock = std::mem::transmute(f);
-                    lock();
-                }
-            }
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        if crate::lock::locked() {
-            Ok(())
-        } else {
-            Err("Der Mac ließ sich nicht sperren.".into())
-        }
+/// Ctrl+Cmd+Q did not lock (no keyboard attached, shortcut changed …): loginwindow's own call.
+fn lock_mac() -> Result<(), String> {
+    let locked = || {
+        (0..6).any(|_| {
+            thread::sleep(Duration::from_millis(250));
+            crate::lock::locked()
+        })
+    };
+    if locked() {
+        return Ok(());
     }
-    #[cfg(not(target_os = "macos"))]
-    Err("Sperren geht hier nicht.".into())
+    crate::lock::lock();
+    if locked() {
+        Ok(())
+    } else {
+        Err("Der Mac ließ sich nicht sperren.".into())
+    }
 }
 
 fn special_key(k: crate::unattended::special::K) -> Key {
@@ -451,7 +430,7 @@ impl Controller {
                 #[cfg(target_os = "windows")]
                 {
                     if crate::unattended::helper() {
-                        crate::unattended::client::sas()
+                        crate::unattended::client::ask(&crate::unattended::protocol::Request::Sas {})
                     } else {
                         Err("Strg+Alt+Entf geht nur über den PeekaView-Dienst („Auch ohne Anmeldung“ beim festen Link).".into())
                     }
@@ -482,7 +461,7 @@ impl Controller {
                         let _ = e.key(k, Direction::Release);
                     }
                 }
-                mac_lock_fallback()
+                lock_mac()
             }
             Action::Keys(keys) => {
                 self.injected();

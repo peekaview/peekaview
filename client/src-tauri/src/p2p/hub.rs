@@ -292,6 +292,7 @@ impl Hub {
                             }
                         }
                         Hello::Denied => self.signaling.send(&json!({ "type": "denied", "from": "host", "to": from })),
+                        Hello::Locked => self.signaling.send(&json!({ "type": "locked", "from": "host", "to": from })),
                         // the presenter decides (or the viewer enters the room's PIN)
                         Hello::Waiting { new, reply } => {
                             self.signaling.send(&reply);
@@ -312,13 +313,19 @@ impl Hub {
                                 crate::log(&format!("p2p: invite failed: {e}"));
                             }
                         }
-                        PinResult::Wrong { left } => {
-                            self.signaling.send(&json!({ "type": "pin-wrong", "from": "host", "to": from, "left": left }));
+                        PinResult::Wrong { left, wait } => {
+                            self.signaling.send(&json!({ "type": "pin-wrong", "from": "host", "to": from, "left": left, "wait": wait }));
                             if left == 0 {
                                 session::announce_requests(&self.app);
                             }
                         }
-                        PinResult::Locked => self.signaling.send(&json!({ "type": "pin-wrong", "from": "host", "to": from, "locked": true })),
+                        PinResult::Wait(wait) => self.signaling.send(&json!({ "type": "pin-wait", "from": "host", "to": from, "wait": wait })),
+                        PinResult::Locked { now } => {
+                            self.signaling.send(&json!({ "type": "locked", "from": "host", "to": from }));
+                            if now {
+                                session::announce_requests(&self.app);
+                            }
+                        }
                     }
                 }
                 // a viewer's start page asks whether this room is online – no join request
@@ -615,7 +622,11 @@ impl Hub {
             "unlock" if mode == Mode::Control && self.shared.remote.is_some() => {
                 let (password, shared) = (v["password"].as_str().unwrap_or("").to_string(), self.shared.clone());
                 std::thread::spawn(move || {
+                    let was_locked = crate::lock::locked();
                     let result = crate::lock::unlock(&password);
+                    if was_locked && result.is_ok() {
+                        shared.unlocked.store(true, Ordering::Relaxed);
+                    }
                     crate::log(&format!("unlock: {}", if result.is_ok() { "ok" } else { "failed" }));
                     shared.send(json!({ "t": "unlocked", "to": id, "ok": result.is_ok(), "error": result.err() }));
                     shared.send_state();
@@ -936,8 +947,6 @@ impl Hub {
         self.broadcast(&msg, None).await;
     }
 
-    /// The viewer's file channel: uploads arrive as `{t:'put', …}` followed by binary chunks;
-    /// `{t:'get', id, req}` asks for an item, served in order by [`serve`](Self::serve).
     /// The access log of the service's helper (who came in through which link).
     fn access_log(&self, name: &str, peer: &str, event: &str) {
         if crate::unattended::helper() {
@@ -946,6 +955,8 @@ impl Hub {
         }
     }
 
+    /// The viewer's file channel: uploads arrive as `{t:'put', …}` followed by binary chunks;
+    /// `{t:'get', id, req}` asks for an item, served in order by [`serve`](Self::serve).
     async fn files(self: Arc<Self>, id: u32, dc: Arc<dyn DataChannel>) {
         // the SYSTEM helper takes no files from the network
         if crate::unattended::helper() {

@@ -7,7 +7,8 @@
 //! signature – the permissions for screen recording and accessibility apply to the copy as well.
 
 use std::{
-    os::unix::fs::PermissionsExt,
+    io::Write,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -44,8 +45,10 @@ fn own_bundle() -> Result<(PathBuf, String), String> {
 
 fn write_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&tmp);
+    // its rights from the start: the links are never readable for others, not even for a moment
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    file.write_all(bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     run("/usr/sbin/chown", &["root:wheel", &tmp.display().to_string()])?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -124,6 +127,7 @@ pub fn uninstall() -> Result<(), String> {
     let _ = std::fs::remove_file(agent_plist());
     let _ = std::fs::remove_file(daemon_plist());
     let _ = std::fs::remove_file(store::path());
+    let _ = std::fs::remove_file(Path::new(SUPPORT).join("pin_guard.json"));
     let _ = std::fs::remove_file(super::SOCKET);
     let _ = std::fs::remove_dir_all(app_copy());
     log::event("–", "–", "Dienst entfernt");

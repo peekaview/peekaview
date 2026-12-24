@@ -10,6 +10,7 @@ mod invite;
 mod local_network;
 mod lock;
 mod p2p;
+mod pin_guard;
 #[cfg(target_os = "macos")]
 mod macos;
 mod permissions;
@@ -74,8 +75,12 @@ async fn start_share(
     turn_secret: Option<String>,
     signing_key: Option<String>,
     fixed_call: Option<String>,
+    // a share continued from the browser (peekaview://continue): what viewers may (only "view"
+    // or "draw" – remote control is switched on here)
+    mode: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let room = room.filter(|r| !r.trim().is_empty());
+    let mode = mode.as_deref().and_then(session::Mode::parse).filter(|m| *m != session::Mode::Control);
     let clean = |l: Option<Vec<String>>| l.unwrap_or_default().into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let opts = session::StartOptions {
         site,
@@ -92,7 +97,11 @@ async fn start_share(
         remote: None,
         fixed_call,
     };
-    let hosted = session::start(app.clone(), opts).await.inspect_err(|e| log(&format!("start_share: {e}")))?;
+    let mut hosted = session::start(app.clone(), opts).await.inspect_err(|e| log(&format!("start_share: {e}")))?;
+    if let Some(mode) = mode {
+        session::set_mode(&app, mode);
+        hosted["mode"] = serde_json::json!(mode.as_str());
+    }
     // the link is ready to paste right away (the toolbar says so)
     if let Some(link) = hosted["link"].as_str() {
         if clip::os::write(Some(link.to_string()), None, None, &[]).is_ok() {
@@ -443,7 +452,16 @@ fn set_settings(app: AppHandle, patch: serde_json::Value) -> serde_json::Value {
 
 #[tauri::command]
 fn rooms_list(app: AppHandle) -> Vec<serde_json::Value> {
-    rooms::all(&app).iter().map(|r| r.view()).collect()
+    let rooms = rooms::all(&app);
+    let locked = unattended::locked(&rooms);
+    rooms
+        .iter()
+        .map(|r| {
+            let mut view = r.view();
+            view["locked"] = (pin_guard::locked(&r.id) || locked.contains(&r.id)).into();
+            view
+        })
+        .collect()
 }
 
 fn rooms_changed(app: &AppHandle) {
@@ -481,10 +499,37 @@ fn room_renew(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Unlocks a room locked after too many wrong PINs – only from this computer's settings window
+/// (viewer windows have no IPC; nothing over a connection reaches this).
+#[tauri::command]
+fn room_unlock(app: AppHandle, id: String) -> Result<(), String> {
+    let room = rooms::get(&app, &id).ok_or("Raum nicht gefunden")?;
+    pin_guard::reset(&room.id);
+    unattended::unlock(&room)?;
+    log(&format!("pin_guard: room {} unlocked on this computer", room.id));
+    rooms_changed(&app);
+    Ok(())
+}
+
+/// A room just locked after too many wrong PINs: notification, settings window, tray.
+fn room_locked(app: &AppHandle, id: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    let name = rooms::get(app, id).map(|r| r.name).unwrap_or_default();
+    let _ = app
+        .notification()
+        .builder()
+        .title("PeekaView: Link gesperrt")
+        .body(format!("„{name}“ ist nach {} falschen PINs gesperrt. Entsperren kannst du ihn unter Feste Links.", pin_guard::MAX_FAILURES))
+        .show();
+    tray::refresh(app);
+    let _ = app.emit("rooms", rooms_list(app.clone()));
+}
+
 #[tauri::command]
 fn room_delete(app: AppHandle, id: String) -> Result<(), String> {
     let before = rooms::all(&app);
     rooms::delete(&app, &id)?;
+    pin_guard::reset(&id);
     rooms_changed(&app);
     unattended::links_changed(&app, &before);
     Ok(())
@@ -832,10 +877,16 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(session::SessionState::default())
         .manage(invite::PendingInvite::default())
         .setup(|app| {
             settings::get(app.handle());
+            // wrong PINs per permanent room, kept across restarts
+            if let Ok(dir) = app.path().app_data_dir() {
+                let handle = app.handle().clone();
+                pin_guard::init(&dir.join("pin_guard.json"), move |id| room_locked(&handle, id));
+            }
             // macOS asks for local network access right away, not when a phone tries to connect
             local_network::start(app.handle());
             p2p::turn::prefetch();
@@ -960,6 +1011,7 @@ fn main() {
             rooms_list,
             room_save,
             room_pin,
+            room_unlock,
             room_renew,
             room_delete,
             room_keys,
