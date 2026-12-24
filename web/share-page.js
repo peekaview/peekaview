@@ -113,6 +113,8 @@ function renderModes(box, note) {
     }
     b.addEventListener('click', () => {
       if (m.id === 'control') {
+        // sharing: the share can go on in the desktop app, where viewers may control
+        if (host) return desktopNote(note)
         note.innerHTML = 'Steuern lassen geht nur mit <a href="download.html" target="_blank" rel="noopener" style="color:#fafafa">PeekaView Desktop</a>.'
         return
       }
@@ -252,12 +254,11 @@ $('elsewhere-show').addEventListener('click', () => {
   try { panelWindow?.focus() } catch {}
 })
 // the share ended in the small window (which closes): said here, "Noch einmal teilen" here
-window.pvLightEnded = (why) => {
+window.pvLightEnded = (why, moved) => {
   panelWindow = null
   $('elsewhere').hidden = true
   $('setup').hidden = true
-  $('ended').hidden = false
-  $('ended-why').textContent = why || 'Niemand sieht deinen Bildschirm mehr.'
+  sayEnded(why, moved)
   document.title = 'Im Browser teilen – PeekaView light'
 }
 // the small window closed: back to the start
@@ -372,7 +373,7 @@ async function begin(stream, name, crop) {
       emit({ kind: 'ann', m })
       watch(m)
     },
-    onEnded: (why) => ended(why),
+    onEnded: (why, how) => ended(why, how),
   })
   await host.start()
   window.pvLight.host = host
@@ -408,12 +409,27 @@ async function offerWordCode() {
   } catch {}
 }
 
-function ended(why) {
+/** The end screen; `moved`: the share went on in PeekaView Desktop, nothing ended for the viewers. */
+function sayEnded(why, moved) {
+  $('ended').hidden = false
+  $('ended-title').textContent = moved ? 'Läuft jetzt in PeekaView Desktop' : 'Freigabe beendet'
+  $('ended-why').textContent = moved
+    ? 'Lass deine Zuschauer dort noch einmal zu, ihr Link bleibt derselbe. Steuern lassen: in der Leiste von PeekaView Desktop auf „Steuern“. Die gemeinsame Zwischenablage fängt dort neu an. Dieses Fenster kannst du schließen.'
+    : why || 'Niemand sieht deinen Bildschirm mehr.'
+  $('again').hidden = moved
+  $('ended-note').hidden = moved
+}
+
+function ended(why, { moved = false } = {}) {
   host = null
   wordCode?.close()
   wordCode = null
   $('word-code').hidden = true
   $('word-code-words').textContent = ''
+  handingOver = false
+  for (const id of ['running-mode-note', 'footer-mode-note']) if ($(id)) $(id).textContent = ''
+  $('desktop-wait').hidden = true
+  $('desktop-continue').textContent = 'In PeekaView Desktop weiterführen'
   closeClip()
   renderClip()
   cropper = null
@@ -433,15 +449,14 @@ function ended(why) {
   emit({ kind: 'status', ...status() })
   closeHelper()
   $('running').hidden = true
-  $('ended').hidden = false
-  $('ended-why').textContent = why || 'Niemand sieht deinen Bildschirm mehr.'
+  sayEnded(why, moved)
   document.title = 'Im Browser teilen – PeekaView light'
   closePip()
   dock()
   // the small window: closes by itself – "Freigabe beendet" shows in the tab (if it is still there;
   // else nothing is left to show). (It stays only where the browser does not let it close.)
   if (panel) {
-    try { window.opener?.pvLightEnded?.(why) } catch {}
+    try { window.opener?.pvLightEnded?.(why, moved) } catch {}
     setTimeout(() => window.close(), 0)
   }
 }
@@ -514,8 +529,50 @@ if (panel) {
 $('stop').addEventListener('click', () => host?.stop())
 window.addEventListener('pagehide', () => host?.stop())
 window.addEventListener('beforeunload', (e) => {
-  if (host) e.preventDefault()
+  if (host && !openingApp) e.preventDefault()
 })
+
+// ---------------------------------------------------------------- on to PeekaView Desktop
+// "Steuern" needs the desktop app: the running share goes on there – the same link, viewers
+// switch by themselves and are let in once more there (light-host.js, handoverLink). Whether the app
+// is installed only shows when it takes over (this share then ends: "Läuft jetzt in
+// PeekaView Desktop"); until then the way to the download is said, too.
+let handingOver = false
+let openingApp = false
+const DESKTOP_WAIT = 'PeekaView Desktop öffnet sich: Wähle dort, was du zeigen möchtest, und klicke auf „Freigabe starten“. Deine Zuschauer wechseln dann mit, du lässt sie dort noch einmal zu. Noch kein PeekaView Desktop? <a href="download.html" target="_blank" rel="noopener">Hier holen</a>, öffnen und noch einmal klicken.'
+function desktopNote(note) {
+  note.innerHTML = handingOver
+    ? `${DESKTOP_WAIT}<br><button class="pill" type="button" data-continue>Noch einmal öffnen</button>`
+    : 'Steuern lassen geht nur mit PeekaView Desktop – deine Freigabe kann dort weiterlaufen, mit demselben Link.<br><button class="pill primary" type="button" data-continue>In PeekaView Desktop weiterführen</button>'
+  note.querySelector('[data-continue]').addEventListener('click', continueInDesktop)
+}
+function continueInDesktop() {
+  if (!host) return
+  const url = host.handoverLink()
+  handingOver = true
+  if (/Firefox\//.test(navigator.userAgent)) {
+    // Firefox shows an error page for a scheme without its app – in a hidden frame it fails quietly
+    const frame = Object.assign(document.createElement('iframe'), { hidden: true, src: url })
+    document.body.append(frame)
+    setTimeout(() => frame.remove(), 5000)
+  } else {
+    // (the page stays: no "Seite verlassen?" for it)
+    openingApp = true
+    setTimeout(() => (openingApp = false), 1000)
+    window.pvLight.openApp(url)
+  }
+  let said = false
+  for (const id of ['running-mode-note', 'footer-mode-note']) {
+    if (!$(id)?.textContent) continue
+    desktopNote($(id))
+    said = true
+  }
+  // (said once: under "Steuern", if it was clicked – else in the note)
+  $('desktop-wait').innerHTML = DESKTOP_WAIT
+  $('desktop-wait').hidden = said
+  $('desktop-continue').textContent = 'Noch einmal öffnen'
+}
+$('desktop-continue').addEventListener('click', continueInDesktop)
 
 // ---------------------------------------------------------------- link
 // Written by the window clicked in (the always-on-top one, the small one, the helper): another
@@ -1978,6 +2035,8 @@ window.pvLight = {
   annotate: (m) => host?.annotate(m),
   copyLink: (from) => copyLink(false, from),
   stop: () => host?.stop(),
+  // opens PeekaView Desktop (peekaview://continue?…); the tests look at the link here instead
+  openApp: (url) => (location.href = url),
   // the helper shows a drawing over its spot, and is done: meanwhile no new pictures go out –
   // the helper is part of the screen's picture, viewers would see the drawing twice. (Inside the
   // small window, share-helper.html embedded: shown instead of the panel, then the panel again.)
