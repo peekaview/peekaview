@@ -159,17 +159,15 @@ pub fn init(path: &Path, on_lock: impl Fn(&str) + Send + Sync + 'static) {
     *ON_LOCK.lock().unwrap() = Some(Box::new(on_lock));
 }
 
-fn with<T>(f: impl FnOnce(&Store) -> T, fallback: T) -> T {
+/// `None` before [`init`].
+fn with<T>(f: impl FnOnce(&Store) -> T) -> Option<T> {
     let _busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
     let path = STORE.lock().unwrap().clone();
-    match path {
-        Some(p) => f(&Store::new(p)),
-        None => fallback,
-    }
+    path.map(|p| f(&Store::new(p)))
 }
 
 pub fn entry(room: &str) -> Entry {
-    with(|s| s.entry(room), Entry::default())
+    with(|s| s.entry(room)).unwrap_or_default()
 }
 
 pub fn locked(room: &str) -> bool {
@@ -177,11 +175,20 @@ pub fn locked(room: &str) -> bool {
 }
 
 pub fn gate(room: &str) -> Gate {
-    with(|s| s.gate(room), Gate::Open)
+    gate_or_closed(with(|s| s.gate(room)))
+}
+
+/// Without a place to count wrong PINs nobody gets in with one: a process that forgot [`init`]
+/// must not take any number of tries.
+fn gate_or_closed(gate: Option<Gate>) -> Gate {
+    gate.unwrap_or_else(|| {
+        crate::log("pin_guard: not set up, no PIN is accepted");
+        Gate::Locked
+    })
 }
 
 pub fn failure(room: &str) -> Failure {
-    let f = with(|s| s.failure(room), Failure { left: MAX_FAILURES, wait: 0, locked_now: false });
+    let f = with(|s| s.failure(room)).unwrap_or(Failure { left: 0, wait: 0, locked_now: false });
     if f.locked_now {
         crate::log(&format!("pin_guard: room {room} locked after {MAX_FAILURES} wrong PINs"));
         if let Some(on_lock) = ON_LOCK.lock().unwrap().as_ref() {
@@ -192,11 +199,11 @@ pub fn failure(room: &str) -> Failure {
 }
 
 pub fn success(room: &str) {
-    with(|s| s.success(room), ())
+    with(|s| s.success(room));
 }
 
 pub fn reset(room: &str) {
-    with(|s| s.reset(room), ())
+    with(|s| s.reset(room));
 }
 
 #[cfg(test)]
@@ -211,16 +218,13 @@ pub(crate) fn init_for_tests() {
 /// Pretends the waiting time after the last wrong PIN is over.
 #[cfg(test)]
 pub(crate) fn reset_wait_for_tests(room: &str) {
-    with(
-        |s| {
-            let mut all = s.load();
-            if let Some(e) = all.get_mut(room) {
-                e.last_failure = 0;
-                s.save(&all);
-            }
-        },
-        (),
-    )
+    with(|s| {
+        let mut all = s.load();
+        if let Some(e) = all.get_mut(room) {
+            e.last_failure = 0;
+            s.save(&all);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -258,6 +262,12 @@ mod tests {
         assert!(!s.failure("r").locked_now);
         // other rooms are not affected
         assert_eq!(s.gate("other"), Gate::Open);
+    }
+
+    #[test]
+    fn without_a_store_no_pin_is_accepted() {
+        assert_eq!(gate_or_closed(None), Gate::Locked);
+        assert_eq!(gate_or_closed(Some(Gate::Open)), Gate::Open);
     }
 
     #[test]
