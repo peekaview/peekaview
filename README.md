@@ -332,7 +332,14 @@ The script requires the local keychain identity "ltdev" (certificate and private
 bundle and verifies its signature before replacing the installed app. Use `--no-open` to install without
 launching it. Missing signing identity or build errors leave the installed version intact.
 
-CI (`.github/workflows/client.yml`) runs the unit tests and builds Windows, macOS and Linux bundles. It runs **only on demand** (Actions → "desktop client" → Run workflow), because every run builds on three platforms.
+CI (`.github/workflows/build.yml`) runs the unit tests and builds the Windows installer, the Mac app and the Android app for pull requests and on `master`. Every `master` build is signed (the Mac app also notarized) and published to the release `desktop-latest`.
+
+**Updates of the desktop app** (`client/src-tauri/src/update.rs`, Tauri's updater plugin):
+
+- `master` builds are numbered `2.0.<run number of the workflow>`. After the start and then once a day they read `latest.json` from `desktop-latest`. If it names a newer version, the PeekaView window offers it, but not while sharing. A click downloads and installs it and restarts PeekaView.
+- Local and pull request builds stay at `2.0.0` and never ask: they are signed differently, and replacing them would cost the permissions macOS granted them.
+- The update files are signed with a key of their own: public part in `tauri.conf.json`, private part and password in the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Each signature is bound to its version, so an old build cannot be passed off as a new one. **If the key is lost, installed apps no longer accept updates** and have to be downloaded again by hand.
+- The copy that runs for access without sign-in is not updated along with it; the settings offer "Dienst aktualisieren" as before.
 
 Run the unit tests: VideoToolbox encoder, TURN credentials, report helpers.
 
@@ -482,4 +489,3 @@ peekaview://share?room=<secret>&name=Anna&color=%23ef4444&ice=<json>&relays=<jso
 - Access without sign-in (macOS): the login window was tested via fast user switching, not yet after a restart (the boot login window should behave the same: same root agent). The legacy event functions are deprecated; if a later macOS drops them, `IOHIDPostEvent` also worked in the probe. Restart (with and without FileVault, `fdesetup authrestart` on Apple Silicon) is untested, as is macOS 14. macOS 15 was tested in a virtual machine, macOS 26 only up to the picture – see the PR for what was tested. Agents of other users' sessions keep running after uninstalling until they sign out. Remote restart for the Windows service.
 - Linux: Wayland portals (ScreenCast, RemoteDesktop) and VA-API.
 - Popup menus of a shared *window* are separate OS windows. Viewers don't see them, and clicks on them are refused.
-- Code signing / notarization, auto-update.

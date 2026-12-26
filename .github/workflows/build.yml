@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # master builds count up, so installed apps recognise a newer one (client/src-tauri/src/update.rs);
+  # all others stay at x.y.0 and never update themselves
+  APP_VERSION: 2.0.${{ github.event_name == 'push' && github.run_number || 0 }}
+
 concurrency:
   group: build-${{ github.ref }}
   # superseded PR pushes are cancelled; every master commit gets its builds
@@ -45,7 +50,8 @@ jobs:
 
       - name: Build installer
         working-directory: client
-        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis --config "{\"version\":\"$APP_VERSION\"}"
 
       # Azure Trusted Signing (account and profile of PeekaView 1): without a signature Windows
       # greets the installer with "Der Computer wurde geschützt". Master builds only; a failing
@@ -103,7 +109,7 @@ jobs:
       # what build.sh does, without installing to /Applications
       - name: Build app
         working-directory: client
-        run: npx --yes @tauri-apps/cli@2 build --bundles app
+        run: npx --yes @tauri-apps/cli@2 build --bundles app --config "{\"version\":\"$APP_VERSION\"}"
 
       # Developer ID certificate (base64 .p12 in CSC_LINK) in a keychain of its own
       - name: Import Developer ID certificate
@@ -179,15 +185,20 @@ jobs:
           spctl --assess --type execute -vv PeekaView.app 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
           grep -q 'source=Notarized Developer ID' "$RUNNER_TEMP/spctl.txt"
 
-      # ditto keeps the bundle's symlinks and executable bits (upload-artifact does not)
+      # ditto keeps the bundle's symlinks and executable bits (upload-artifact does not);
+      # the .tar.gz is what installed apps update from (without "._" files for extended attributes)
       - name: Zip
         working-directory: target/release/bundle/macos
-        run: ditto -c -k --keepParent PeekaView.app PeekaView-macos-arm64.zip
+        run: |
+          ditto -c -k --keepParent PeekaView.app PeekaView-macos-arm64.zip
+          COPYFILE_DISABLE=1 tar -czf PeekaView-macos-arm64.app.tar.gz PeekaView.app
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: peekaview-macos-arm64
-          path: target/release/bundle/macos/PeekaView-macos-arm64.zip
+          path: |
+            target/release/bundle/macos/PeekaView-macos-arm64.zip
+            target/release/bundle/macos/PeekaView-macos-arm64.app.tar.gz
           if-no-files-found: error
 
   android:
@@ -260,13 +271,33 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # What installed apps update from: signed with the updater's own key (public part in
+      # tauri.conf.json), each signature bound to this version
+      - name: Update files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          DOWNLOADS: https://github.com/${{ github.repository }}/releases/download/desktop-latest
+        run: |
+          mkdir -p upload
+          cp artifacts/PeekaView-Windows-x64-Setup.exe upload/
+          cp artifacts/PeekaView-macos-arm64.app.tar.gz upload/PeekaView-macOS-Apple-Silicon.app.tar.gz
+          for file in upload/*; do
+            npx --yes @tauri-apps/cli@2 signer sign --app-version "$APP_VERSION" "$file"
+          done
+          jq -n --arg version "$APP_VERSION" --arg downloads "$DOWNLOADS" \
+            --rawfile windows upload/PeekaView-Windows-x64-Setup.exe.sig \
+            --rawfile mac upload/PeekaView-macOS-Apple-Silicon.app.tar.gz.sig \
+            '{version: $version, platforms: {
+              "windows-x86_64": {url: "\($downloads)/PeekaView-Windows-x64-Setup.exe", signature: $windows},
+              "darwin-aarch64": {url: "\($downloads)/PeekaView-macOS-Apple-Silicon.app.tar.gz", signature: $mac}
+            }}' > latest.json
+          rm upload/*.sig
       - name: Release desktop-latest
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          mkdir -p upload
-          cp artifacts/PeekaView-Windows-x64-Setup.exe upload/
           cp artifacts/PeekaView-macos-arm64.zip upload/PeekaView-macOS-Apple-Silicon.zip
           cp artifacts/app-release.apk upload/PeekaView-Android.apk
           notes="Aktuelle Version von PeekaView Desktop und der Android-App (Stand ${GITHUB_SHA::7}). Wird bei jeder Änderung neu gebaut. Download: https://peekaview.de/download"
@@ -277,3 +308,5 @@ jobs:
             gh release create desktop-latest --repo "$REPO" --target "$GITHUB_SHA" --title "PeekaView Desktop (aktuell)" --notes "$notes" --latest=false
           fi
           gh release upload desktop-latest --repo "$REPO" --clobber upload/*
+          # last, once the files it names are there
+          gh release upload desktop-latest --repo "$REPO" --clobber latest.json

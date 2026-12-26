@@ -34,6 +34,8 @@ window.__TAURI__ = {
       {id:'PeekaView-Sitzung-2026-10-23_11-30.html',title:'Browser',date:'23. Oktober 2026 um 11:30',day:'2026-10-23',conversation:{id:'contact-b',kind:'contact',name:'ben@example.test · Telefon'}},
       {id:'PeekaView-Sitzung-2026-10-22_10-00.html',title:'Älterer Bericht',date:'22. Oktober 2026 um 10:00',day:'2026-10-22',conversation:null}
     ];
+    if (cmd === 'update_available') return false;
+    if (cmd === 'install_update') throw 'Kein Update';
     if (cmd === 'start_share') return { secret: 'link-secret', signingKey: 'presenter-key' };
     return null;
   } }, event: { listen: async (name, handler) => { qa.listeners[name] = handler; return () => {}; }, emitTo: async () => {} }
@@ -86,6 +88,21 @@ test('desktop permissions, source selection and the remembered contacts destinat
     await browser('click', '.card:nth-child(1)')
     assert.equal(await evaluate("document.querySelector('.card:nth-child(2) .pick').textContent"), '1')
     assert.equal(await evaluate("document.querySelector('.card:nth-child(1) .meta span').textContent"), sources[0].title)
+
+    // a newer version: offered while nothing is shared, installed on a click, errors are told
+    const offered = () => evaluate("!document.querySelector('#update-banner').hidden")
+    assert.equal(await offered(), false)
+    await evaluate("qa.emit('update'); true")
+    assert.equal(await offered(), true)
+    await evaluate("qa.emit('picker', true); true")
+    assert.equal(await offered(), false)
+    await evaluate("qa.emit('picker', false); true")
+    assert.equal(await offered(), true)
+    await browser('click', '#update-install')
+    await browser('wait', '--fn', "document.querySelector('#error').textContent==='Kein Update'")
+    assert.equal(await evaluate("qa.calls.filter(c => c.cmd === 'install_update').length"), 1)
+    assert.equal(await evaluate("document.querySelector('#update-install').disabled"), false)
+    assert.equal(await offered(), true)
 
     // Destination is independent of the selected content; choosing it never captures.
     await browser('click', '[data-destination="contacts"]')

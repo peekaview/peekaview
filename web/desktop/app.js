@@ -161,6 +161,7 @@ function showView() {
   $('name').hidden = switching
   $('room-choice').hidden = switching || !!fixedCall
   $('live-badge').hidden = !switching
+  $('update-banner').hidden = switching || !updateReady
   $('share-destination').hidden = switching || !!invite
   const groups = choosingContacts && !switching
   $('picker').hidden = groups
@@ -481,6 +482,29 @@ listen('local-network', (e) => showNetwork(!!e.payload))
 invoke('local_network_status').then(showNetwork).catch(() => {})
 window.addEventListener('focus', () => invoke('local_network_status').then(showNetwork).catch(() => {}))
 $('net-fix').addEventListener('click', () => invoke('open_local_network_settings').catch((e) => error(String(e))))
+
+// a newer version (update.rs); not offered while sharing, as PeekaView restarts for it
+let updateReady = false
+function showUpdate(ready) {
+  updateReady = ready
+  $('update-banner').hidden = switching || !ready
+}
+listen('update', () => showUpdate(true))
+invoke('update_available').then((ready) => ready && showUpdate(true))
+$('update-install').addEventListener('click', async () => {
+  const button = $('update-install')
+  button.disabled = true
+  button.textContent = 'Wird geladen …'
+  error('')
+  try {
+    await invoke('install_update')
+    showUpdate(false)
+  } catch (e) {
+    error(String(e))
+  }
+  button.disabled = false
+  button.textContent = 'Aktualisieren'
+})
 
 let initializing = null
 let initialized = false
