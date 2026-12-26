@@ -29,7 +29,13 @@
     .pv-legal tbody th { padding-top: 18px; background: #09090b; color: #a1a1aa; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
     .pv-legal tr:last-child td { border-bottom: 0; }
     .pv-legal .yes { color: #86efac; font-weight: 700; }
-    .pv-legal .no { color: #52525b; }
+    .pv-legal .no { color: #a1a1aa; }
+    /* phones: all three columns side by side, nothing to scroll */
+    @media (max-width: 560px) {
+      .pv-legal table { min-width: 0; font-size: 13px; }
+      .pv-legal th, .pv-legal td { padding: 9px 8px; }
+    }
+    @media (max-width: 340px) { .pv-legal td:not(:first-child) { hyphens: auto; } }
   </style>
   <a class="back" href="./" data-en="← Back to PeekaView">← Zurück zu PeekaView</a>
   <h1 data-en="Pricing">Preise</h1>
@@ -89,7 +95,7 @@
   <h2 data-en="Good to know">Gut zu wissen</h2>
   <ul>
     <li data-en="Pro cannot be booked yet. All prices include VAT.">Pro ist noch nicht buchbar. Alle Preise verstehen sich inklusive Mehrwertsteuer.</li>
-    <li data-en="Pro can be tried for 30 days free of charge, without payment details.">Pro kann 30 Tage kostenlos getestet werden, ohne Zahlungsdaten.</li>
+    <li data-en="As soon as Pro can be booked, you can try it for 30 days free of charge, without payment details.">Sobald Pro buchbar ist, kannst du es 30 Tage kostenlos testen, ohne Zahlungsdaten.</li>
     <li data-en="When Pro ends, everything in Basic stays usable. Additional devices for unattended access are only paused, not deleted.">Endet Pro, bleibt alles aus Basic nutzbar. Weitere Geräte für unbeaufsichtigten Zugriff werden nur pausiert, nicht gelöscht.</li>
     <li data-en="Non-profit organisations, schools and students get Pro free of charge on request.">Gemeinnützige Vereine, Schulen und Studierende erhalten Pro auf Anfrage kostenlos.</li>
   </ul>

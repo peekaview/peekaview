@@ -21,7 +21,7 @@ body.legal-page main { box-sizing: border-box; width: min(720px, calc(100% - 32p
 .pv-legal .card { margin: 0 0 14px; padding: 16px 18px; border: 1px solid rgba(255,255,255,.08); border-radius: 14px; background: #18181b; }
 .pv-legal .card h2, .pv-legal .card h3 { margin-top: 0; }
 .pv-legal .card p:last-child, .pv-legal .card ul:last-child { margin-bottom: 0; }
-.pv-legal .updated { margin-top: 30px; color: #71717a; font-size: 13px; }
+.pv-legal .updated { margin-top: 30px; color: #a1a1aa; font-size: 13px; }
 
 /* the dialog */
 .pv-legal-dialog { box-sizing: border-box; width: min(760px, calc(100% - 24px)); max-height: min(88vh, 100%); padding: 0; border: 1px solid rgba(255,255,255,.1); border-radius: 18px; background: #09090b; color: #fafafa; box-shadow: 0 24px 80px rgba(0,0,0,.6); }

@@ -54,7 +54,7 @@
     .lead { margin: -8px 0 0; color: #a1a1aa; }
     .title { margin: 4px 0 0; font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -.015em; }
     #start .title + .lead { margin-top: -10px; font-size: 15px; }
-    #name-note { margin: 6px 0 0; color: #71717a; font-size: 12px; }
+    #name-note { margin: 6px 0 0; color: #a1a1aa; font-size: 12px; }
     #name-error { margin: 6px 0 0; color: #fca5a5; font-size: 13px; font-weight: 600; }
     #start input.invalid { border-color: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.2); }
     #start #name-label { color: #fafafa; font-size: 14px; font-weight: 600; }
@@ -71,7 +71,7 @@
     .home-nav button:focus-visible, #paste-open:focus-visible { outline:2px solid #fafafa;outline-offset:3px; }
     .paste-row { display:flex;align-items:center;gap:8px;margin-top:7px; }
     #start .paste-row input { flex:1;min-width:0;margin:0; }
-    #paste-open { padding:14px 18px;border:0;border-radius:10px;background:#ef4444;color:white;font:600 13px system-ui;cursor:pointer; }
+    #paste-open { padding:14px 18px;border:0;border-radius:10px;background:#dc2626;color:white;font:600 13px system-ui;cursor:pointer; }
     #link-error { margin:8px 0 0;color:#fca5a5;font-size:12px; }
     #code-wait { display:flex;align-items:center;gap:8px;margin:8px 0 0;color:#a1a1aa;font-size:12.5px; }
     #code-wait[hidden] { display:none; }
@@ -95,7 +95,7 @@
     .room strong, .room .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .room strong { font-weight: 650; }
     .room .sub { color: #a1a1aa; font-size: 12px; }
-    .room em { flex: none; font-style: normal; font-size: 12px; color: #71717a; }
+    .room em { flex: none; font-style: normal; font-size: 12px; color: #a1a1aa; }
     .room strong { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
     .room strong b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
     .room .tags { display: flex; gap: 6px; }
@@ -110,9 +110,9 @@
     .room .forget:hover, .room .forget:focus-visible { border-color: rgba(239,68,68,.6); background: rgba(239,68,68,.15); color: #fca5a5; outline: none; }
     /* touch screens: no hover – always there, the status beside it */
     @media (hover: none) { .room .forget { display: grid; } .room em, .room:hover em { visibility: visible; margin-right: 40px; } }
-    .empty { margin: 0; padding: 14px; border-radius: 12px; border: 1px dashed rgba(255,255,255,.12); color: #71717a; text-align: center; font-size: 13px; }
-    .connect { display: flex; align-items: center; justify-content: center; gap: 10px; align-self: stretch; height: 52px; margin-top: 4px; border: 0; border-radius: 14px; background: #ef4444; color: #fff; font: 700 16px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .01em; cursor: pointer; transition: background .15s, transform .1s, opacity .15s; }
-    .connect:hover:not(:disabled) { background: #dc2626; }
+    .empty { margin: 0; padding: 14px; border-radius: 12px; border: 1px dashed rgba(255,255,255,.12); color: #a1a1aa; text-align: center; font-size: 13px; }
+    .connect { display: flex; align-items: center; justify-content: center; gap: 10px; align-self: stretch; height: 52px; margin-top: 4px; border: 0; border-radius: 14px; background: #dc2626; color: #fff; font: 700 16px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .01em; cursor: pointer; transition: background .15s, transform .1s, opacity .15s; }
+    .connect:hover:not(:disabled) { background: #b91c1c; }
     .connect:active:not(:disabled) { transform: scale(.98); }
     .connect:disabled { opacity: .35; cursor: default; box-shadow: none; }
     .connect-hint { margin: -10px 0 0; text-align: center; color: #a1a1aa; font-size: 13px; }
@@ -182,6 +182,7 @@
     .platforms button { font-family: inherit; cursor: pointer; }
     .platforms a:hover, .platforms button:hover { border-color: rgba(255,255,255,.25); color: #fafafa; }
     .hero-lead { max-width: 30em; margin: 14px auto 0; color: #a1a1aa; font-size: 16px; line-height: 1.55; }
+    #hero-share { width: fit-content; margin: 20px auto 0; padding: 0 26px; }
     #features { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
     #features li { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid rgba(255,255,255,.07); border-radius: 14px; background: rgba(24,24,27,.72); backdrop-filter: blur(8px); }
     #features .feature-icon { flex: none; display: flex; color: #ef4444; }
@@ -197,7 +198,7 @@
     @media (min-width: 1040px) {
       #landing { grid-template-columns: minmax(0, 1fr) 540px; grid-template-areas: "hero home" "stage home" "features features" "how how"; align-items: start; justify-items: stretch; column-gap: 64px; row-gap: 28px; margin-top: 5vh; }
       #hero { grid-area: hero; max-width: none; text-align: left; }
-      .hero-lead { margin-left: 0; }
+      .hero-lead, #hero-share { margin-left: 0; }
       .platforms { justify-content: flex-start; }
       #stage { grid-area: stage; max-width: none; margin-top: 70px; }
       #features { grid-area: features; max-width: none; margin-top: 24px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -218,8 +219,6 @@
     @media (max-width: 380px) { #topbar { gap: 7px; } #topbar .pv-lang-toggle svg { display: none; } #topbar .pv-lang-toggle { padding: 4px 7px; } }
     /* the footer at the bottom edge of the window, quiet */
     #footer { margin-top: auto; padding-top: 36px; padding-bottom: 14px; gap: 4px 18px; font-size: 12px; }
-    #footer a { color: #71717a; }
-    #footer a:hover { color: #d4d4d8; }
     body:not(.solo) .brand #logo, body:not(.solo) .brand .brand-name { display: none; }
     /* the trust badge top right of the page; the card's top row only while it holds the profile */
     #topbar #trust { margin-left: auto; }
@@ -238,6 +237,7 @@
     <h2 class="hero-title" id="hero-title"><span data-en="Share your screen">Bildschirm teilen</span><br><span class="hero-word" id="hero-word" data-en="in the browser.">im Browser.</span></h2>
     <ul class="platforms" id="platforms" aria-label="Läuft auf" data-en-aria-label="Runs on"></ul>
     <p class="hero-lead" data-en="You send a link or code, the other person sees your screen in the browser – no installation, no account. Pointing and marking work right away, remote control with the desktop app. Free and end-to-end encrypted.">Du schickst einen Link oder Code, die andere Person sieht deinen Bildschirm im Browser – ohne Installation und ohne Konto. Zeigen und Markieren gehen sofort, Fernsteuerung mit der Desktop-App. Kostenlos und Ende-zu-Ende verschlüsselt.</p>
+    <a class="connect" id="hero-share" href="share" data-en="Share your screen">Bildschirm teilen</a>
   </section>
   <main id="home">
     <div class="brand"><i id="logo"></i><span class="brand-name">PeekaView</span><a id="trust" class="pv-trust" href="sicherheit" data-legal title="Wie PeekaView schützt" data-en-title="How PeekaView protects you">P2P · Ende-zu-Ende verschlüsselt</a><div id="profile" hidden></div></div>
@@ -251,7 +251,7 @@
     <p class="lead" id="lead">Du hast einen Link oder Code bekommen? Gib ihn hier ein.</p>
     <div id="paste-link">
       <label><span data-en="Link or code">Link oder Code</span>
-        <span class="paste-row"><input id="share-url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Link einfügen oder z. B. Tiger Apfel" data-en-placeholder="Paste a link or e.g. Tiger Apfel"><button id="paste-open" type="button" data-en="Open">Öffnen</button></span>
+        <span class="paste-row"><input id="share-url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="z. B. Tiger Apfel" data-en-placeholder="e.g. Tiger Apfel"><button id="paste-open" type="button" data-en="Open">Öffnen</button></span>
       </label>
       <p id="link-error" role="alert" hidden></p>
       <p id="code-wait" role="status" hidden></p>

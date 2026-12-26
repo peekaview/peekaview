@@ -78,11 +78,12 @@
 .fixed-rooms .fr-primary.fr-big, .fixed-rooms .fr-content > form > .fr-primary { box-shadow: 0 10px 30px rgba(239,68,68,.35); }
 .fixed-rooms .fr-content > form label, .fixed-rooms .fr-create form > label { color: #fafafa; font-size: 13px; font-weight: 600; }
 .fixed-rooms .fr-content > form input { padding: 12px 13px; font-size: 15px; }
-.fr-steps { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; color: #71717a; font-size: 12px; font-weight: 600; }
+.fr-steps { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; color: #a1a1aa; font-size: 12px; font-weight: 600; }
 .fr-steps li { display: flex; align-items: center; gap: 6px; }
 .fr-steps b { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid #3f3f46; font-size: 11px; }
 .fr-steps li.now { color: #fafafa; }
-.fr-steps li.now b { border-color: #ef4444; background: #ef4444; color: #fff; }
+/* red under white text: the desktop app brings its own (--accent) */
+.fr-steps li.now b { border-color: var(--accent, #dc2626); background: var(--accent, #dc2626); color: #fff; }
 .fr-steps li.done { color: #86efac; }
 .fr-steps li.done b { border-color: #166534; background: #052e16; }
 /* PeekaView Desktop download: a card of its own, not a footnote */
@@ -99,7 +100,7 @@
 .pv-footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; margin: 36px auto 0; padding: 0 16px 32px; font: 500 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
 .pv-footer a { padding: 6px 2px; color: #a1a1aa; text-decoration: none; }
 .pv-footer a:hover, .pv-footer a[aria-current="page"] { color: #fafafa; text-decoration: underline; text-underline-offset: 3px; }
-.pv-footer-owner { padding: 6px 2px; color: #71717a; }
+.pv-footer-owner { padding: 6px 2px; color: #a1a1aa; }
 /* the website's language (i18n.js) */
 .pv-footer .pv-lang { padding: 6px 2px; border: 0; background: none; color: #a1a1aa; font: inherit; cursor: pointer; }
 .pv-footer .pv-lang:hover { color: #fafafa; text-decoration: underline; text-underline-offset: 3px; }
@@ -137,7 +138,7 @@
 .fr-pin-dialog::backdrop { background: #0009; }
 .fr-pin-dialog form, .fr-pin-dialog label { display: flex; flex-direction: column; gap: 10px; }
 .fr-pin-dialog input, .fr-pin-dialog button { font: inherit; color: inherit; padding: 9px 12px; border: 1px solid #3f3f46; border-radius: 8px; background: #27272a; }
-.fr-pin-dialog .fr-primary { background: #ef4444; border-color: #ef4444; color: #fff; font-weight: 650; }
+.fr-pin-dialog .fr-primary { background: var(--accent, #dc2626); border-color: var(--accent, #dc2626); color: #fff; font-weight: 650; }
 .fixed-rooms .fr-expand { align-self: flex-start; padding: 5px 0; border: 0; background: transparent; color: #a1a1aa; }
 .fr-ring { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border-color: #ef4444; }
 .fr-ring strong { flex-basis: 100%; }
@@ -145,8 +146,8 @@
 .fr-ring strong { overflow-wrap: anywhere; }
 .fr-admissions, .fr-member-editor { display: flex; flex-direction: column; gap: 10px; }
 .fr-admissions:empty, .fr-call-invite:empty { display: none; }
-.fixed-rooms .fr-primary { border-color: #ef4444; background: #ef4444; color: #fff; font-weight: 650; }
-.fixed-rooms .fr-primary:hover:not(:disabled) { border-color: #dc2626; background: #dc2626; }
+.fixed-rooms .fr-primary { border-color: var(--accent, #dc2626); background: var(--accent, #dc2626); color: #fff; font-weight: 650; }
+.fixed-rooms .fr-primary:hover:not(:disabled) { border-color: var(--accent-hover, #b91c1c); background: var(--accent-hover, #b91c1c); }
 .fr-muted, .fr-call-people, .fr-wait { color: #a1a1aa; font-size: 12px; }
 .fr-error { color: #fca5a5; margin-top: 10px !important; white-space: pre-wrap; }
 .fr-error:empty { display: none; }

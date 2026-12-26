@@ -52,8 +52,9 @@ for (const [name, title, text] of [
 }
 // "Teilen": from the browser where it can (not on phones); the desktop app for remote control
 $('desktop-download').insertAdjacentHTML('afterbegin', icon('download', 16))
+$('hero-share').insertAdjacentHTML('afterbegin', icon('share', 20))
 if (!navigator.mediaDevices?.getDisplayMedia) {
-  $('share-browser').hidden = true
+  $('share-browser').hidden = $('hero-share').hidden = true
   $('share-unsupported').hidden = false
 }
 mountRooms($('fixed-rooms'), {profileRoot:$('profile'),onIncoming: call => {
