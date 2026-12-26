@@ -26,6 +26,7 @@ mod sources;
 mod tray;
 mod unattended;
 mod transcripts;
+mod update;
 mod video;
 mod viewers;
 
@@ -878,6 +879,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(session::SessionState::default())
         .manage(invite::PendingInvite::default())
         .setup(|app| {
@@ -891,6 +893,7 @@ fn main() {
             local_network::start(app.handle());
             p2p::turn::prefetch();
             fixed_rooms::start(app.handle());
+            update::start(app.handle());
             if let Some(flow) = resume::permission_flow(app.handle()) {
                 *app.state::<invite::PendingInvite>().0.lock().unwrap() = flow.invite;
             }
@@ -1032,6 +1035,8 @@ fn main() {
             reveal,
             quit,
             restart_app,
+            update::update_available,
+            update::install_update,
             resume,
             env_key_status,
             start_recording,
