@@ -62,6 +62,7 @@ test('home gives usable entry points, remembers the choice and requests identity
     await browser('click','[data-home="share"]')
     assert.equal(await evaluate("!document.querySelector('#share-entry').hidden && document.querySelector('#start').hidden"),true)
     assert.equal(await evaluate("new URL(document.querySelector('#share-browser').href).pathname+'|'+new URL(document.querySelector('#desktop-download').href).pathname+'|'+document.querySelector('#desktop-download').target"),'/share|/download|')
+    assert.equal(await evaluate("new URL(document.querySelector('#hero-share').href).pathname"),'/share','the way to share stands beside the card, whichever tab is open')
     assert.match(await evaluate("document.querySelector('#desktop-offer').textContent"),/Fernsteuerung/)
     assert.equal(await evaluate("Array.from(document.querySelectorAll('#platforms a'),a=>new URL(a.href).pathname).join()"),'/download,/download,/download','Android, Windows and macOS lead to the download')
     // no account yet: contacts are no tab, one line explains them
@@ -164,6 +165,16 @@ test('home gives usable entry points, remembers the choice and requests identity
     await browser('click','#profile summary')
     assert.equal(await evaluate("(()=>{const r=document.querySelector('.fr-profile-panel').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth})()"),true)
     await browser('screenshot','/tmp/peekaview-home-profil.png')
+    // phones: the notes keep readable lines, the example fits its field, the price table shows all columns
+    for(const width of [320,390,450]){
+      await browser('set','viewport',String(width),'800')
+      await browser('open',base+'/share')
+      await browser('wait','#limits')
+      assert.equal(await evaluate("(()=>{document.querySelector('#setup').hidden=true;document.querySelector('#ended').hidden=false;const ended=document.querySelector('#ended-note p').offsetWidth;document.querySelector('#setup').hidden=false;return Math.min(ended,document.querySelector('#limits p').offsetWidth)>=140})()"),true,'notes at '+width+' px')
+      await browser('open',base+'/preise')
+      await browser('wait','.table-wrap')
+      assert.equal(await evaluate("(()=>{const table=document.querySelector('.table-wrap');return table.scrollWidth<=table.clientWidth})()"),true,'price table at '+width+' px')
+    }
     // the website in English: chosen in the footer (else the browser's language decides)
     await evaluate("localStorage.removeItem('pv-fixed-rooms-v1');localStorage.setItem('pv-lang','en');true")
     await browser('open',base+'/')
