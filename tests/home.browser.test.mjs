@@ -40,6 +40,7 @@ test('home gives usable entry points, remembers the choice and requests identity
       await browser('set','viewport',String(width),String(height))
       const layout=await evaluate("({width:document.documentElement.scrollWidth,height:document.documentElement.scrollHeight,footer:document.querySelector('#footer').getBoundingClientRect().bottom})")
       assert.deepEqual([layout.width,layout.height],[width,Math.max(height,Math.round(layout.footer))],'the home page only scrolls when its content exceeds the viewport')
+      assert.equal(await evaluate("(()=>{const offer=document.querySelector('#contacts-offer'),text=document.createRange();text.selectNodeContents(offer);text.setEndBefore(offer.querySelector('span'));return offer.querySelector('span').getBoundingClientRect().top>[...text.getClientRects()].at(-1).top-5})()"),true,'“Mehr erfahren” follows the contacts line instead of standing beside it at '+width+' px')
     }
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#footer a'),a=>a.textContent)"),['Preise','Über PeekaView','Impressum','Datenschutz','Sicherheit'])
     assert.equal(await evaluate("document.querySelector('#trust').textContent"),'P2P · Ende-zu-Ende verschlüsselt')
