@@ -97,166 +97,7 @@ export function detectWindows(g) {
     .sort((a, b) => b.w * b.h - a.w * a.h)
 }
 
-/**
- * The windows under a point (0..1), largest first – a click picks the first; clicking again on
- * the same spot the next smaller one (a panel inside a window, a dialog over it).
- */
-export function windowsAt(windows, p) {
-  return windows.filter((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h)
-}
-
-// ---------------------------------------------------------------- by the title bar's buttons
-// A macOS window's title bar starts with three round buttons – red, yellow, green, about 20 points
-// apart – in colour on the active window (the one the presenter just worked in). Found in the
-// screen's picture at full size, they give a window's top left corner for sure; its top and left
-// borders, followed from there, give its width and height.
-
-const T_FULL = 8 // brightness jump that counts as a border, at full size
-
-/**
- * The three coloured buttons on a screen's picture (RGBA at full size).
- * @returns {{x, y, gap}[]} the red button's centre and the distance between two buttons (pixels)
- */
-export function trafficLights({ width: W, height: H, data }) {
-  const kind = new Uint8Array(W * H)
-  for (let i = 0, j = 0; i < kind.length; i++, j += 4) {
-    const r = data[j]
-    const g = data[j + 1]
-    const b = data[j + 2]
-    if (r > 190 && g > 50 && g < 140 && b > 40 && b < 135 && r - g > 90) kind[i] = 1
-    else if (r > 200 && g > 140 && g < 225 && b < 110 && r - b > 110) kind[i] = 2
-    else if (g > 150 && r < 120 && b < 130 && g - r > 60) kind[i] = 3
-  }
-  // round blobs of one colour, 8 to 30 pixels across
-  const blobs = [[], [], [], []]
-  const seen = new Uint8Array(W * H)
-  const stack = []
-  for (let i = 0; i < kind.length; i++) {
-    if (!kind[i] || seen[i]) continue
-    const k = kind[i]
-    let n = 0
-    let x0 = W
-    let x1 = 0
-    let y0 = H
-    let y1 = 0
-    let sx = 0
-    let sy = 0
-    stack.push(i)
-    seen[i] = 1
-    while (stack.length) {
-      const p = stack.pop()
-      const x = p % W
-      const y = (p - x) / W
-      n++
-      sx += x
-      sy += y
-      if (x < x0) x0 = x
-      if (x > x1) x1 = x
-      if (y < y0) y0 = y
-      if (y > y1) y1 = y
-      if (n > 1200) continue // far too large: not a button (keep marking it seen)
-      for (const q of [p - 1, p + 1, p - W, p + W]) {
-        if (q < 0 || q >= kind.length || seen[q] || kind[q] !== k) continue
-        if ((q === p - 1 && x === 0) || (q === p + 1 && x === W - 1)) continue
-        seen[q] = 1
-        stack.push(q)
-      }
-    }
-    const w = x1 - x0 + 1
-    const h = y1 - y0 + 1
-    // (a symbol inside on hover leaves less of it coloured)
-    if (n <= 1200 && w >= 8 && w <= 30 && Math.abs(w - h) <= Math.max(2, w * 0.25) && n >= w * h * 0.45) blobs[k].push({ x: sx / n, y: sy / n, d: w })
-  }
-  const lights = []
-  for (const red of blobs[1]) {
-    const yellow = blobs[2].find((b) => Math.abs(b.y - red.y) <= 2 + red.d * 0.15 && b.x - red.x > red.d * 1.2 && b.x - red.x < red.d * 2.6)
-    if (!yellow) continue
-    const gap = yellow.x - red.x
-    const green = blobs[3].find((b) => Math.abs(b.y - red.y) <= 2 + red.d * 0.15 && Math.abs(b.x - yellow.x - gap) <= 2 + gap * 0.15)
-    if (green) lights.push({ x: red.x, y: red.y, gap: (green.x - red.x) / 2 })
-  }
-  return lights
-}
-
-/**
- * The window whose title bar starts with these buttons: its top and left borders followed from
- * there (pixels, on the picture at full size).
- * @param {{width, height, px}} g the screen's picture in grayscale, full size
- */
-export function windowOfLights(g, light) {
-  const { width: W, height: H, px } = g
-  const at = (x, y) => px[y * W + x]
-  const hEdge = (x, y) => (x >= 0 && x < W && y > 0 && y < H ? Math.abs(at(x, y) - at(x, y - 1)) : 0)
-  const vEdge = (x, y) => (x > 0 && x < W && y >= 0 && y < H ? Math.abs(at(x, y) - at(x - 1, y)) : 0)
-  const gap = Math.max(4, Math.round(light.gap * 0.2))
-  // a border followed from a point, along a row or a column (±1 pixel), as long as it goes on
-  const runRight = (y, x) => {
-    let end = x
-    for (let miss = 0; x < W && miss <= gap; x++) {
-      if (hEdge(x, y) > T_FULL || hEdge(x, y - 1) > T_FULL || hEdge(x, y + 1) > T_FULL) {
-        end = x
-        miss = 0
-      } else miss++
-    }
-    return end
-  }
-  const runDown = (x, y) => {
-    let end = y
-    for (let miss = 0; y < H && miss <= gap; y++) {
-      if (vEdge(x, y) > T_FULL || vEdge(x - 1, y) > T_FULL || vEdge(x + 1, y) > T_FULL) {
-        end = y
-        miss = 0
-      } else miss++
-    }
-    return end
-  }
-  const cx = Math.round(light.x)
-  const cy = Math.round(light.y)
-  // the top border: the nearest row above the buttons with a long border to the right (further up
-  // there may be other lines: the wallpaper, another window); then the strongest of it and its
-  // neighbours (the run allows ±1)
-  let top = null
-  for (let y = Math.round(cy - light.gap * 0.4); y >= Math.max(1, cy - light.gap * 2.4); y--) {
-    const end = runRight(y, cx)
-    if (end - cx >= light.gap * 4) {
-      top = { y, end }
-      break
-    }
-  }
-  // the left border: the nearest column left of the buttons with a long border downwards
-  let left = null
-  for (let x = Math.round(cx - light.gap * 0.3); x >= Math.max(1, cx - light.gap * 2); x--) {
-    const end = runDown(x, cy)
-    if (end - cy >= light.gap * 3) {
-      left = { x, end }
-      break
-    }
-  }
-  if (!top || !left) return null
-  const along = (n, a, b) => Array.from({ length: n }, (_, i) => Math.round(a + ((b - a) * (i + 0.5)) / n))
-  const rowStrength = (y) => along(32, cx, top.end).reduce((s, x) => s + hEdge(x, y), 0)
-  const colStrength = (x) => along(32, cy, left.end).reduce((s, y) => s + vEdge(x, y), 0)
-  top.y = [top.y - 1, top.y, top.y + 1].sort((a, b) => rowStrength(b) - rowStrength(a))[0]
-  left.x = [left.x - 1, left.x, left.x + 1].sort((a, b) => colStrength(b) - colStrength(a))[0]
-  // the rounded corners at the other end: the right and bottom borders themselves, nearby
-  const reach = Math.round(light.gap * 0.8)
-  const strongest = (from, edge, along) => {
-    let best = { at: from, s: -1 }
-    for (let v = from - 2; v <= from + reach; v++) {
-      let s = 0
-      for (const a of along) s += edge(v, a)
-      if (s > best.s) best = { at: v, s }
-    }
-    return best.at
-  }
-  const rows = (y0, y1) => Array.from({ length: 24 }, (_, i) => Math.round(y0 + ((y1 - y0) * (i + 0.5)) / 24))
-  const bottom = strongest(left.end + 1, (y, x) => hEdge(x, y), rows(left.x + light.gap, top.end))
-  // the right side: where both the top and the bottom border end (a line on the wallpaper may go on
-  // from one of them, hardly from both)
-  const bottomEnd = runRight(bottom, Math.round(left.x + light.gap))
-  const right = strongest(Math.min(top.end, bottomEnd > left.x + light.gap * 4 ? bottomEnd : top.end) + 1, (x, y) => vEdge(x, y), rows(cy, left.end))
-  return { x: left.x, y: top.y, width: right - left.x, height: bottom - top.y }
-}
+// ---------------------------------------------------------------- the title bar's buttons of a window known
 
 /**
  * The three round buttons at the start of a window's title bar – in colour or grey (inactive),
@@ -439,21 +280,24 @@ export function platformOf(nav = typeof navigator !== 'undefined' ? navigator : 
 
 // ---------------------------------------------------------------- windows by their title bar's buttons
 // The surest sign of a window is its title bar: on a Mac three round buttons at its top left (in
-// colour on the active window, grey or as rings on the others), on Windows "─ □ ✕" at its top right.
+// colour on the active window, grey or as rings on the others), elsewhere "─ □ ✕" at its top right.
 // They are looked for on the whole picture – small marks that stand out from their surroundings,
 // in the right shape and arrangement – and each window is followed from them: its top border and
 // its side border, as far as they go. A part of the screen without such buttons (a panel, the
-// content of a window) is no window of its own.
+// content of a window) is no window of its own. On Linux an "✕" alone will do (GNOME has no other
+// button), with borders on all four sides.
 
 const MARK = 7 // brightness difference from the surroundings that makes a pixel part of a mark
 const AROUND = 7 // … the surroundings: (2·7+1)² pixels
 
 /**
- * The windows on a picture of the screen (RGBA at full size), found by their title bars.
- * @returns {{x, y, width, height, kind: 'mac' | 'windows', active: boolean, line: {y, x0, x1, k}}[]}
- *   pixels; line: where its title is (light-title.js titleBar); active: coloured buttons
+ * The windows on a picture of the screen (RGBA at full size), found by their title bars, largest first.
+ * @param {'mac' | 'windows' | 'linux'} platform
+ * @returns {{x, y, width, height, kind: 'mac' | 'windows', active: boolean, front: boolean, ink: number, line: {y, x0, x1, k}}[]}
+ *   pixels; line: where its title is (light-title.js titleBar); active: coloured buttons (Mac);
+ *   front: over all the windows it overlaps; ink: how much its buttons stand out (greyed out: less)
  */
-export function findWindows({ width: W, height: H, data }) {
+export function findWindows({ width: W, height: H, data }, platform = platformOf()) {
   const n = W * H
   const g = new Float32Array(n)
   for (let i = 0, j = 0; i < n; i++, j += 4) g[i] = 0.299 * data[j] + 0.587 * data[j + 1] + 0.114 * data[j + 2]
@@ -476,9 +320,10 @@ export function findWindows({ width: W, height: H, data }) {
   }
   // marks: darker (1) or lighter (2) than their surroundings
   const mark = new Uint8Array(n)
+  const contrast = new Float32Array(n)
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const d = g[y * W + x] - mean(x, y)
+      const d = (contrast[y * W + x] = g[y * W + x] - mean(x, y))
       if (d < -MARK) mark[y * W + x] = 1
       else if (d > MARK) mark[y * W + x] = 2
     }
@@ -498,6 +343,7 @@ export function findWindows({ width: W, height: H, data }) {
     let r = 0
     let gr = 0
     let b = 0
+    let ink = 0
     const pixels = []
     stack.push(i)
     seen[i] = 1
@@ -510,6 +356,7 @@ export function findWindows({ width: W, height: H, data }) {
       r += data[p * 4]
       gr += data[p * 4 + 1]
       b += data[p * 4 + 2]
+      ink = Math.max(ink, Math.abs(contrast[p]))
       if (x < x0) x0 = x
       if (x > x1) x1 = x
       if (y < y0) y0 = y
@@ -526,27 +373,65 @@ export function findWindows({ width: W, height: H, data }) {
     const w = x1 - x0 + 1
     const h = y1 - y0 + 1
     if (w > 48 || h > 48 || w < 5 || h < 5) continue
-    parts.push({ x0, y0, w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, count, kind, pixels, width: W, colour: [r / count, gr / count, b / count] })
+    parts.push({ x0, y0, w, h, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, count, kind, ink, pixels, width: W, colour: [r / count, gr / count, b / count] })
   }
 
   const windows = []
-  const edges = edgeTools(g, W, H)
-  for (const a of macButtons(parts)) {
-    const r = edges.fromTopLeft(a.x, a.y, a.gap)
-    if (r && r.width >= Math.max(150, 7 * a.gap) && r.height >= Math.max(100, 4 * a.gap)) windows.push({ ...r, kind: 'mac', active: a.coloured, line: { y: a.y, x0: a.x + 2.7 * a.gap, x1: r.x + r.width - 0.6 * a.gap, k: a.gap / 20 } })
+  const add = (r, k, least, more) => {
+    if (r && r.width >= least[0] * Math.max(1, k) && r.height >= least[1] * Math.max(1, k)) windows.push({ ...r, ...more(r) })
   }
-  for (const c of windowsButtons(parts, W)) {
-    const r = edges.fromTopRight(c.x, c.y, c.size)
-    const k = c.size / 10
-    if (r && r.width >= Math.max(200, 20 * c.size) && r.height >= Math.max(120, 12 * c.size)) windows.push({ ...r, kind: 'windows', active: false, line: { y: c.y, x0: r.x + 8 * k, x1: c.x - 2 * 46 * k - 12 * k, k } })
+  const left = edgeTools(g, W, H)
+  if (platform === 'mac') {
+    const buttons = macButtons(parts)
+    for (const a of buttons) {
+      const k = a.gap / 20
+      add(left.frame(a, k, { up: 48, others: buttons, dock: 140 }), k, [150, 100], (r) => ({ kind: 'mac', active: a.coloured, ink: a.ink, line: { y: a.y, x0: a.x + 2.7 * a.gap, x1: r.x + r.width - 0.6 * a.gap, k } }))
+    }
+  } else {
+    // (their buttons are at the right: the same on the mirrored picture)
+    const right = edgeTools(g, W, H, true)
+    const buttons = windowsButtons(parts, g, W, platform === 'linux').map((c) => ({ ...c, x: W - 1 - c.x, k: c.size / 10 }))
+    for (const c of buttons) {
+      const { k } = c
+      const r = right.frame(c, k, { up: 30, others: buttons, dock: 64 })
+      if (!r || (c.alone && !right.closed(r))) continue
+      const x = W - r.x - r.width
+      const beside = c.alone ? 78 * k : 104 * k // (minimize and maximize, left of it)
+      add({ ...r, x }, k, [200, 120], () => ({ kind: 'windows', active: false, ink: c.ink, line: { y: c.y, x0: x + 8 * k, x1: W - 1 - c.x - beside, k } }))
+    }
   }
-  // one each (a window's buttons found twice, or a window inside another found by the same buttons)
+  // one each (a window's buttons found twice; what fills a window from side to side down to its
+  // bottom, below a toolbar with marks like buttons, is a part of it)
   const kept = []
+  const near = (a, b) => Math.abs(a - b) < 8
   for (const w of windows.sort((a, b) => b.width * b.height - a.width * a.height)) {
-    if (!kept.some((k) => Math.abs(k.x - w.x) < 8 && Math.abs(k.y - w.y) < 8)) kept.push(w)
+    if (!kept.some((k) => near(k.x, w.x) && (near(k.y, w.y) || (near(k.width, w.width) && near(k.y + k.height, w.y + w.height))))) kept.push(w)
   }
+  for (const w of kept) w.front = !kept.some((o) => o !== w && left.over(o, w))
   return kept
 }
+
+/**
+ * The window the presenter just worked in (clicked into). On a Mac its buttons are coloured. Elsewhere:
+ * of the windows in front the one that just came there – new, covered before, or its title bar no
+ * longer greyed out –, else the one picked already, else the one whose title bar stands out, or the largest.
+ * @param {{x, y, w, h, active, front, ink, kind}[]} windows findWindows', 0..1 of the picture, largest first
+ * @param {typeof windows} before … on the picture before
+ * @param {{x, y, w, h} | null} picked
+ */
+export function workedIn(windows, before = [], picked = null) {
+  const coloured = windows.find((w) => w.active)
+  if (coloured) return coloured
+  const same = (a, b) => ['x', 'y', 'w', 'h'].every((v) => Math.abs(a[v] - b[v]) < 0.01)
+  const was = (w) => before.find((b) => same(b, w))
+  const front = windows.filter((w) => w.kind !== 'mac' && w.front)
+  const came = before.length ? front.filter((w) => !was(w)?.front || w.ink > was(w).ink * CLEAR) : []
+  if (came.length) return came[0]
+  // (another one clicked into: this one's title bar just turned grey)
+  const stayed = front.filter((w) => !was(w) || w.ink * CLEAR > was(w).ink)
+  return stayed.find((w) => picked && same(w, picked)) ?? (stayed.length ? stayed : front).reduce((a, b) => (!a || b.ink > a.ink * CLEAR ? b : a), null)
+}
+const CLEAR = 1.25 // a title bar stands out this much more than a greyed out one
 
 // three round marks in a row, equally far apart, of one size – the Mac's buttons
 function macButtons(parts) {
@@ -578,17 +463,20 @@ function macButtons(parts) {
       const gap = b.cx - a.cx
       if (gap < 1.3 * d || gap > 2.4 * d) continue
       if (!near(a, b.cx + gap, a.cy, d)) continue
-      // (a longer row of dots – colours to pick, a page indicator – is no title bar)
+      // (a longer row of dots – colours to pick, a page indicator – is no title bar; nor are round
+      // letters, with others between them)
       if (near(a, a.cx - gap, a.cy, d) || near(a, b.cx + 2 * gap, a.cy, d)) continue
+      if (parts.some((p) => Math.abs(p.cy - a.cy) < d && [a.cx, b.cx].some((x) => p.cx > x + d * 0.6 && p.cx < x + gap - d * 0.6))) continue
       const coloured = a.colour[0] - a.colour[1] > 60 && a.colour[0] > 150
-      found.push({ x: a.cx, y: (a.cy + b.cy) / 2, gap, d, coloured })
+      found.push({ x: a.cx, y: (a.cy + b.cy) / 2, gap, ink: a.ink, coloured })
     }
   }
   return found
 }
 
-// an "✕" with a "□" to its left, about four times its size away – the buttons of a Windows title bar
-function windowsButtons(parts, W) {
+// an "✕" with a "□" (KDE: "⌃") to its left, two to seven times its size away – the buttons of a
+// Windows title bar (alone: also an "✕" without one)
+function windowsButtons(parts, g, W, alone) {
   const glyph = parts.filter((p) => p.w >= 7 && p.w <= 24 && Math.abs(p.w - p.h) <= Math.max(2, p.w * 0.2))
   const isX = (p) => {
     const on = new Set(p.pixels)
@@ -611,31 +499,42 @@ function windowsButtons(parts, W) {
     }
     return diag / (2 * steps) > 0.75 && mid / (steps * 0.8) < 0.35
   }
-  const isBox = (p) => {
+  // nothing beside it: a letter has others there, a drawing its lines
+  const isolated = (p, leftOnly = false) => {
+    const gap = Math.ceil(p.w * 0.5)
+    let edges = 0
+    for (let y = p.y0; y < p.y0 + p.h; y++) {
+      for (let d = 3; d <= gap; d++) for (const x of leftOnly ? [p.x0 - d] : [p.x0 - d, p.x0 + p.w - 1 + d]) if (x > 0 && x < W && Math.abs(g[y * W + x] - g[y * W + x - 1]) > 8) edges++
+    }
+    return edges < p.h * 0.2
+  }
+  // an outline: "□", "❐" (its two squares may be apart: only its left side is free), "⌃"
+  const isBox = (p, s) => {
     const fill = p.count / (p.w * p.h)
-    return fill > 0.25 && fill < 0.6
+    return Math.abs(p.w - s) <= Math.max(3, s * 0.4) && p.h <= p.w * 1.2 && p.h >= p.w * 0.4 && fill > 0.25 && fill < 0.7
   }
   const found = []
-  for (const x of glyph.filter(isX)) {
+  for (const x of glyph.filter((p) => isX(p) && isolated(p))) {
     const s = x.w
-    const box = glyph.find((q) => q !== x && isBox(q) && Math.abs(q.cy - x.cy) <= 3 && Math.abs(q.w - s) <= Math.max(3, s * 0.4) && x.cx - q.cx > 2.5 * s && x.cx - q.cx < 7 * s)
-    if (box) found.push({ x: x.cx, y: x.cy, size: s })
+    const box = parts.some((q) => Math.abs(q.cy - x.cy) <= 3 && x.cx - q.cx > 1.8 * s && x.cx - q.cx < 7 * s && isBox(q, s) && isolated(q, true))
+    if (box || alone) found.push({ x: x.cx, y: x.cy, size: s, ink: x.ink, alone: !box })
   }
   return found
 }
 
-// following a window's borders from a corner of its title bar
-function edgeTools(g, W, H) {
+// Following a window's borders from the buttons at the top left of its title bar (mirrored: at the
+// top right – the picture is looked at mirrored, x counted from its right side).
+function edgeTools(g, W, H, mirrored = false) {
   const T = 8
-  const at = (x, y) => g[y * W + x]
+  const at = mirrored ? (x, y) => g[y * W + W - 1 - x] : (x, y) => g[y * W + x]
   const hEdge = (x, y) => (x >= 0 && x < W && y > 0 && y < H ? Math.abs(at(x, y) - at(x, y - 1)) : 0)
   const vEdge = (x, y) => (x > 0 && x < W && y >= 0 && y < H ? Math.abs(at(x, y) - at(x - 1, y)) : 0)
   const onRow = (x, y) => hEdge(x, y) > T || hEdge(x, y - 1) > T || hEdge(x, y + 1) > T
   const onCol = (x, y) => vEdge(x, y) > T || vEdge(x - 1, y) > T || vEdge(x + 1, y) > T
   // a border followed along a row or column as long as it goes on (gaps up to `gap`)
-  const run = (from, to, step, on, gap) => {
+  const run = (from, to, on, gap) => {
     let end = from
-    for (let v = from, miss = 0; v !== to && miss <= gap; v += step) {
+    for (let v = from, miss = 0; v < to && miss <= gap; v++) {
       if (on(v)) {
         end = v
         miss = 0
@@ -643,79 +542,142 @@ function edgeTools(g, W, H) {
     }
     return end
   }
-  const strongest = (from, to, strength) => {
+  const along = (n, a, b) => Array.from({ length: n }, (_, i) => Math.round(a + ((b - a) * (i + 0.5)) / n))
+  const share = (list, on) => list.filter(on).length / list.length
+  // how much of a line really is a border (0..1)
+  const coverRow = (y, x0, x1) => share(along(96, x0, x1), (x) => onRow(x, y))
+  const coverCol = (x, y0, y1) => share(along(96, y0, y1), (y) => onCol(x, y))
+  // the row or column that is a border: one line all along – a strong jump here and there is text
+  const straightest = (from, to, edge, points) => {
     let best = null
     for (let v = Math.round(from); v <= Math.round(to); v++) {
-      const s = strength(v)
+      const jumps = points.map((p) => edge(v, p))
+      const s = share(jumps, (j) => j > T) + jumps.reduce((a, j) => a + Math.min(j, 60), 0) / (jumps.length * 600)
       if (!best || s > best.s) best = { v, s }
     }
     return best?.v
   }
-  const along = (n, a, b) => Array.from({ length: n }, (_, i) => Math.round(a + ((b - a) * (i + 0.5)) / n))
-  // how much of a line really is a border (0..1)
-  const coverRow = (y, x0, x1) => along(48, x0, x1).filter((x) => onRow(x, y)).length / 48
-  const coverCol = (x, y0, y1) => along(48, y0, y1).filter((y) => onCol(x, y)).length / 48
+  // the longest uninterrupted piece of border on a row (text has gaps)
+  const stretch = (y, x0, x1) => {
+    let longest = 0
+    for (let x = Math.round(x0), from = x, last = x - 1; x <= x1; x++) {
+      if (hEdge(x, y) <= T) continue
+      if (x - last > 3) from = x
+      last = x
+      longest = Math.max(longest, x - from + 1)
+    }
+    return longest
+  }
+  const row = (y, x) => hEdge(x, y)
+  const col = (x, y) => vEdge(x, y)
   return {
-    /** from the Mac's first button (centre x, y; gap between buttons) */
-    fromTopLeft(bx, by, gap) {
+    /**
+     * The window whose first button is at (x, y). k: pixels per point; up: how far above the button its
+     * top border is at most (points); others: the buttons of the other windows; dock: the task
+     * bar's (the Dock's) height at most (points).
+     */
+    frame({ x: bx, y: by }, k, { up, others, dock }) {
       const cx = Math.round(bx)
       const cy = Math.round(by)
-      const holes = Math.max(4, Math.round(gap * 0.25))
-      // the top border: the nearest row above the buttons with a long border; the left one likewise
-      let top = null
-      for (let y = Math.round(cy - gap * 0.35); y >= Math.max(1, cy - gap * 2.4) && !top; y--) {
-        const end = run(cx, W, 1, (x) => onRow(x, y), holes)
-        if (end - cx >= gap * 5) top = { y, end }
+      const holes = Math.max(4, Math.round(5 * k))
+      const rowEnd = (y) => run(cx, W, (x) => onRow(x, y), holes)
+      const colEnd = (x) => run(cy, H, (y) => onCol(x, y), holes)
+      // its top border: the nearest row above the buttons with a long border; its near side likewise.
+      // None up to the picture's edge (maximized, docked there): the edge (no end known)
+      const nearest = (from, reach, end, start, length) => {
+        for (let v = Math.round(from - 7 * k); v >= Math.max(1, from - reach * k); v--) if (end(v) - start >= length * k) return { at: v, end: end(v) }
+        return from - reach * k < 1 ? { at: 0, end: null } : null
       }
-      let left = null
-      for (let x = Math.round(cx - gap * 0.3); x >= Math.max(1, cx - gap * 2) && !left; x--) {
-        const end = run(cy, H, 1, (y) => onCol(x, y), holes)
-        if (end - cy >= gap * 3) left = { x, end }
+      let top = nearest(cy, up, rowEnd, cx, 100)
+      let near = nearest(cx, 40, colEnd, cy, 60)
+      if (!top || !near) return null
+      // the buttons may sit on a panel set into the window (the sidebar of newer Macs, the bars of
+      // newer browsers): the window's own borders run a little further out, and further on
+      const narrow = top.end !== null && top.end - near.at < 400 * k
+      const low = near.end !== null && near.end - top.at < 120 * k
+      let inset = false
+      for (let d = Math.round(4 * k); (narrow || low) && !inset && d <= 16 * k; d++) {
+        const y = top.at - d
+        if (y < 1 || rowEnd(y) < top.end + (narrow ? 60 : -16) * k) continue
+        const x = along(5, near.at - d - 2.5, near.at - d + 2.5).find((v) => v > 0 && coverCol(v, cy, cy + 100 * k) > 0.9)
+        if (!x && near.at > 16 * k) continue
+        top = { at: y, end: rowEnd(y) }
+        near = x ? { at: x, end: colEnd(x) } : { at: 0, end: null }
+        inset = true
       }
-      if (!top || !left) return null
-      const ty = strongest(top.y - 1, top.y + 1, (y) => along(32, cx, top.end).reduce((s, x) => s + hEdge(x, y), 0))
-      const lx = strongest(left.x - 1, left.x + 1, (x) => along(32, cy, left.end).reduce((s, y) => s + vEdge(x, y), 0))
-      // the right border where the top one ends; the bottom where the left or the right border ends –
-      // whichever is a line across the whole window (one border may stop early where the window is
-      // as dark as the desktop; one may go on along a neighbouring window)
-      const r1 = strongest(top.end - 2, Math.min(W - 1, top.end + gap), (x) => along(24, cy, left.end).reduce((s, y) => s + vEdge(x, y), 0))
-      const rightEnd = run(cy, H, 1, (y) => onCol(r1, y), holes)
-      const bottoms = [left.end, rightEnd].map((e) => strongest(e - 2, Math.min(H - 1, e + gap), (y) => along(24, lx + gap, r1 - gap).reduce((s, x) => s + hEdge(x, y), 0)))
-      // (the lower one, when it is a line across the window – a line inside it, under a toolbar, goes
-      // across, too, but higher up)
-      const [low, high] = bottoms.sort((a, b) => b - a)
-      const bottom = coverRow(low, lx + gap, r1 - gap) >= 0.5 || coverRow(high, lx + gap, r1 - gap) < 0.5 ? low : high
-      // (a line on the desktop may go on from the top border: then the bottom one ends earlier, at
-      // a real right border)
-      let right = r1
-      if (coverCol(r1, cy, bottom) < 0.5) {
-        const bottomEnd = run(Math.round(lx + gap), W, 1, (x) => onRow(x, bottom), holes)
-        const alt = strongest(bottomEnd - 2, Math.min(W - 1, bottomEnd + gap), (x) => along(24, cy, bottom).reduce((s, y) => s + vEdge(x, y), 0))
-        // (a real right border goes up to the title bar – an overlapping window's edge does not)
-        if (alt > lx + gap * 5 && coverCol(alt, cy, bottom) > coverCol(r1, cy, bottom) && coverCol(alt, cy, cy + gap * 3) > 0.6) right = alt
+      // (maximized: the picture's edges, close by)
+      if (!inset && (low || near.end === null) && top.at > 2 * k && Math.max(top.at, near.at) <= 16 * k) top = near = { at: 0, end: null }
+      if (top.end !== null) top.at = straightest(top.at - 1, top.at + 1, row, along(48, cx, top.end))
+      if (near.end !== null) near.at = straightest(near.at - 1, near.at + 1, col, along(48, cy, near.end))
+
+      // its far side: a border beside the title bar and on below it – not a panel's, over which the top
+      // border and the bottom one go on to the next one – before the next window's buttons at the same height
+      const next = Math.min(W, ...others.filter((o) => Math.abs(o.y - by) < 12 * k && o.x > bx + 100 * k).map((o) => o.x - 6 * k))
+      const beside = along(24, cy, cy + 40 * k)
+      const below = (to) => (near.end === null ? null : straightest(near.end - 2, Math.min(H - 1, near.end + 28 * k), row, along(48, near.at + 20 * k, to - 20 * k)))
+      let far = null
+      let under = null
+      for (let x = Math.round(cx + 100 * k); x < Math.min(next, top.end === null ? W : top.end + 28 * k); x++) {
+        if (share(beside, (y) => onCol(x, y)) <= 0.9) continue
+        const border = straightest(x, x + 2, col, beside)
+        const goesOn = (y) => coverRow(y, far, border - Math.min(28 * k, (border - far) / 2)) > 0.9
+        if (!far) {
+          far = border
+          under = below(far)
+          // (no line there: the lower part of this side is covered)
+          if (under !== null && coverRow(under, near.at + 20 * k, far - 20 * k) < 0.7) under = null
+        } else if (top.end === null || (inset && border - far <= 16 * k) || (goesOn(top.at) && (under === null || goesOn(under)))) far = border
+        x = border + 2
       }
-      return { x: lx, y: ty, width: right - lx, height: bottom - ty }
+      under ??= below(far ?? top.end)
+      // the top border goes on to the picture's edge: so does the window – unless it ends at a border
+      // where its bottom border ends, too, or where windows are docked
+      if (next === W && (top.end === null || top.end >= W - 2)) {
+        const ended = far && under && coverRow(under, far + 8 * k, W - 8 * k) < 0.5
+        const docked = far && [1 / 4, 1 / 3, 1 / 2, 2 / 3, 3 / 4].some((p) => Math.abs(far - p * W) < 0.015 * W)
+        if (!ended && !docked) far = W
+      }
+      // (none beside the title bar – another window lies there: where the top border ends)
+      far ??= top.end === null ? Math.round(next) : straightest(top.end - 2, Math.min(W - 1, top.end + 20 * k), col, along(48, cy, near.end ?? H))
+
+      // its bottom: where its sides end (rounded corners there) – the lower end of the two: the other
+      // side may stop early, where another window covers it or where the window is as dark as the
+      // desktop. None there: the picture's edge
+      const across = [near.at + 20 * k, far - 20 * k]
+      const ends = [near.end, far === W ? null : colEnd(far)].filter((e) => e !== null).map((end) => {
+        const y = straightest(end - 2, Math.min(H - 1, end + 28 * k), row, along(96, ...across))
+        const line = stretch(y, ...across) >= Math.min(100 * k, (across[1] - across[0]) / 2)
+        return end + 28 * k >= H && !line ? { y: H, line: true } : { y, line }
+      }).sort((a, b) => b.y - a.y)
+      let [{ y: bottom, line }, higher] = [...ends, { y: H }]
+      // (it went on a little, along what lies behind the window: the line above is it)
+      if (ends.length === 2 && !line && higher.line && (bottom - higher.y < 40 * k || coverRow(bottom, ...across) < 0.25)) bottom = higher.y
+      // (from side to side of the picture: down to the task bar, the Dock)
+      if (!ends.length) for (let y = Math.round(H - 28 * k); y > H - dock * k; y--) if (stretch(y, ...across) > (across[1] - across[0]) * 0.9) {
+        bottom = y
+        break
+      }
+      return { x: near.at, y: top.at, width: far - near.at, height: bottom - top.at }
     },
-    /** from the "✕" of a Windows title bar (centre x, y; its size) */
-    fromTopRight(bx, by, size) {
-      const cx = Math.round(bx)
-      const cy = Math.round(by)
-      const k = size / 10
-      const holes = Math.max(4, Math.round(6 * k))
-      let top = null
-      for (let y = Math.round(cy - size * 0.8); y >= Math.max(1, cy - 30 * k) && !top; y--) {
-        const end = run(cx, -1, -1, (x) => onRow(x, y), holes)
-        if (cx - end >= 150 * k) top = { y, end }
+    /** Borders on all four sides? (the picture's edge is one) */
+    closed(r) {
+      const x1 = r.x + r.width
+      const y1 = r.y + r.height
+      const c = 14 // (rounded corners)
+      return [r.y < 1 || coverRow(r.y, r.x + c, x1 - c) > 0.7, y1 >= H || coverRow(y1, r.x + c, x1 - c) > 0.7, r.x < 1 || coverCol(r.x, r.y + c, y1 - c) > 0.7, x1 >= W || coverCol(x1, r.y + c, y1 - c) > 0.7].every(Boolean)
+    },
+    /** Does window a lie over window b? Then its borders are to be seen inside b, b's not inside a. */
+    over(a, b) {
+      const seen = (p, q) => {
+        const inside = (x, y) => x > q.x + 6 && x < q.x + q.width - 6 && y > q.y + 6 && y < q.y + q.height - 6
+        const xs = along(60, p.x + 14, p.x + p.width - 14)
+        const ys = along(60, p.y + 14, p.y + p.height - 14)
+        const points = [p.y, p.y + p.height].flatMap((y) => xs.filter((x) => inside(x, y)).map((x) => onRow(x, y)))
+        points.push(...[p.x, p.x + p.width].flatMap((x) => ys.filter((y) => inside(x, y)).map((y) => onCol(x, y))))
+        return points.length < 4 ? 0 : share(points, Boolean)
       }
-      let right = null
-      for (let x = Math.round(cx + size * 0.8); x <= Math.min(W - 2, cx + 40 * k) && !right; x++) {
-        const end = run(cy, H, 1, (y) => onCol(x, y), holes)
-        if (end - cy >= 80 * k) right = { x, end }
-      }
-      if (!top || !right) return null
-      const left = strongest(Math.max(1, top.end - 4 * k), top.end + 2, (x) => along(24, cy, right.end).reduce((s, y) => s + vEdge(x, y), 0))
-      const bottom = strongest(right.end - 2, Math.min(H - 1, right.end + 10 * k), (y) => along(24, left, right.x).reduce((s, x) => s + hEdge(x, y), 0))
-      return { x: left, y: top.y, width: right.x - left, height: bottom - top.y }
+      const s = seen(a, b)
+      return s > 0.6 && s > seen(b, a)
     },
   }
 }

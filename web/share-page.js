@@ -16,7 +16,7 @@ import { findWindows, platformOf, titleLine } from './light-windows.js'
 import { monitorRect, movesWindows, placeWindow, usableArea, windowRect } from './light-geometry.js'
 import { readLine, readText, readable, readerState, sameTitle, titleBar } from './light-title.js'
 import { WindowPicker } from './light-pick.js'
-import { covered as windowCovered, follow, grabberOf, snapRect, titleOf, titleScore } from './light-track.js'
+import { covered as windowCovered, follow, grabberOf, titleOf, titleScore } from './light-track.js'
 import { documentPip, openPip, resizePip } from './light-pip.js'
 import { displayCode, offerCode } from './word-code.js'
 import { MiniView } from './light-mini.js'
@@ -1315,14 +1315,14 @@ function showPickDebug() {
     weg_gewesen: sawAway,
     vorne: inFront(),
     fenster: windows.length,
-    aktive: windows.filter((w) => w.titled).length,
+    aktive: windows.filter((w) => w.active).length,
     gewaehlt: picker.selection ? (picker.selection.drawn ? 'Bereich' : picker.selection.kind ?? 'Fenster') : null,
     tesseract: readerState.state,
     geaendert_prozent: pickChanged,
     eigenes_fenster: Object.fromEntries(Object.entries(ownWindow()).map(([k, v]) => [k, +v.toFixed(3)])),
     bildschirm: { left: screen.left, top: screen.top, availLeft: screen.availLeft, width: screen.width, height: screen.height, screenX: window.screenX, screenY: window.screenY, outer: [window.outerWidth, window.outerHeight] },
     als_eigenes_weggelassen: (picker.ownLeftOut ?? []).map((w) => [w.x, w.y, w.w, w.h].map((v) => v.toFixed(3)).join(',')),
-    gefunden: picker.windows.slice(0, 8).map((w) => `${[w.x, w.y, w.w, w.h].map((v) => v.toFixed(3)).join(',')} ${w.kind}${w.titled ? ' aktiv' : ''}`),
+    gefunden: picker.windows.slice(0, 8).map((w) => `${[w.x, w.y, w.w, w.h].map((v) => v.toFixed(3)).join(',')} ${w.kind}${w.active ? ' aktiv' : w.front ? ' vorn' : ''}`),
   }
   $('debug').textContent = `Fensterauswahl ${new Date().toLocaleTimeString('de-DE')}\n` + JSON.stringify(report, null, 1)
   // (to the test server where there is one, to be read there)
@@ -1722,12 +1722,10 @@ function finishPick(selection) {
   if (documentPip) openPipWindow()
   const f = cropper?.full?.width ? cropper.full : { width: image?.width ?? 1, height: image?.height ?? 1 }
   const rect = selection ? { x: Math.round(selection.x * f.width), y: Math.round(selection.y * f.height), width: Math.round(selection.w * f.width), height: Math.round(selection.h * f.height) } : null
-  // a part drawn by hand stays where it is: not followed. A window: its real edges, its title bar
-  // and picture to follow it by, from the picture in which it could be seen
+  // a part drawn by hand stays where it is: not followed. A window: its title bar and picture to
+  // follow it by, from the picture in which it could be seen
   fixedPart = !!selection?.drawn
   const seen = rect && !fixedPart && image && image.width === f.width ? grabberOf(image) : null
-  // (one found by its title bar is exact already)
-  if (seen && !selection.drawn && !selection.titled) Object.assign(rect, snapRect(seen, rect, f))
   trackTitle = seen ? titleOf(seen, rect, f.width / screen.width) : null
   trackImage = seen ? cropCanvas(image, rect) : null
   titleTexts = []
