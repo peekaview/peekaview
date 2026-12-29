@@ -2,7 +2,7 @@
 // The window the presenter activated is found by its title bar (light-windows.js findWindows) and
 // picked; another one is picked by activating that one. Else a part is drawn by hand (a drag). Everything outside the picked part is darkened: that is what viewers will not see.
 
-import { findWindows } from './light-windows.js'
+import { findWindows, workedIn } from './light-windows.js'
 
 const MIN_DRAG = 6 // CSS px before a press becomes a drag
 
@@ -33,25 +33,25 @@ export class WindowPicker {
     this.image = image
     // the windows by their title bars (light-windows.js findWindows): a part of the screen without
     // the buttons of one is no window of its own
-    const found = findWindows(imageData(image)).map((r) => ({ x: r.x / image.width, y: r.y / image.height, w: r.width / image.width, h: r.height / image.height, titled: r.active, line: r.line, kind: r.kind }))
+    const found = findWindows(imageData(image)).map((r) => ({ x: r.x / image.width, y: r.y / image.height, w: r.width / image.width, h: r.height / image.height, active: r.active, front: r.front, ink: r.ink, line: r.line, kind: r.kind }))
     const overlap = (a, b) => {
       const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
       const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
       return (ix * iy) / (a.w * a.h + b.w * b.h - ix * iy)
     }
     const previous = this.selection
-    const all = found
-    this.windows = all.filter((w) => !own || overlap(w, own) < 0.6)
+    const before = this.windows
+    this.windows = found.filter((w) => !own || overlap(w, own) < 0.6)
     // (for share.html?debug: what was taken for this browser's window)
-    this.ownLeftOut = all.filter((w) => !this.windows.includes(w))
+    this.ownLeftOut = found.filter((w) => !this.windows.includes(w))
     // the picked window again among the new ones (the picture is fetched anew now and then)
     if (previous && !previous.drawn) {
       const again = this.windows.find((w) => overlap(w, previous) > 0.85)
       if (again) this.selection = again
     }
     // the window the presenter just activated (not this browser): picked – unless they drew a part
-    // themselves. On a Mac the active one has coloured buttons; elsewhere the largest is taken.
-    const activated = this.windows.find((w) => w.titled) ?? (this.windows.some((w) => w.kind !== 'mac') ? this.windows[0] : null)
+    // themselves
+    const activated = workedIn(this.windows, before, this.selection)
     if (active && activated && !this.selection?.drawn && !this.drawing) {
       this.select(activated)
       this.auto = true

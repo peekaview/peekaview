@@ -1,7 +1,7 @@
 // Window frames found in a picture of the whole screen ("Bildschirmfreigabe light").
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { detectWindows, windowsAt } from '../web/light-windows.js'
+import { detectWindows, findWindows, workedIn } from '../web/light-windows.js'
 
 const W = 640
 const H = 400
@@ -67,9 +67,6 @@ test('windows on a desktop are found as rectangles, one partly over another', ()
   const found = detectWindows(img)
   assert.ok(found.some((f) => close(f, editor)), `editor: ${JSON.stringify(found)}`)
   assert.ok(found.some((f) => close(f, browser)), `browser: ${JSON.stringify(found)}`)
-  // a click on the part of the editor not covered picks the editor (largest under the point)
-  const under = windowsAt(found, { x: 100 / W, y: 200 / H })
-  assert.ok(close(under[0], editor))
 })
 
 test('a dark window on a dark desktop, and no window at all', () => {
@@ -82,7 +79,6 @@ test('a dark window on a dark desktop, and no window at all', () => {
 
 // ---------------------------------------------------------------- by the title bar's buttons
 import { grayFrom } from '../web/light-locate.js'
-import { trafficLights, windowOfLights } from '../web/light-windows.js'
 
 // a screen in colour (RGBA): wallpaper, windows with rounded corners, shadow, title bar and buttons
 function colourScreen(windows, { width = 1600, height = 1000 } = {}) {
@@ -133,21 +129,6 @@ function colourScreen(windows, { width = 1600, height = 1000 } = {}) {
   }
   return { width, height, data }
 }
-
-test('the active window is found by its coloured buttons, to the pixel – not the one behind it', () => {
-  const behind = { x: 120, y: 90, w: 900, h: 640 }
-  const front = { x: 520, y: 260, w: 860, h: 620, active: true, toolbar: true }
-  const img = colourScreen([behind, front])
-  const lights = trafficLights(img)
-  assert.equal(lights.length, 1, JSON.stringify(lights))
-  const r = windowOfLights(grayFrom(img), lights[0])
-  assert.ok(r && Math.abs(r.x - front.x) <= 1 && Math.abs(r.y - front.y) <= 1 && Math.abs(r.width - front.w) <= 2 && Math.abs(r.height - front.h) <= 2, JSON.stringify(r))
-  // a plain title bar (28 points), too
-  const plain = { x: 200, y: 150, w: 700, h: 500, active: true }
-  const img2 = colourScreen([plain])
-  const r2 = windowOfLights(grayFrom(img2), trafficLights(img2)[0])
-  assert.ok(r2 && Math.abs(r2.x - plain.x) <= 1 && Math.abs(r2.y - plain.y) <= 1 && Math.abs(r2.width - plain.w) <= 2 && Math.abs(r2.height - plain.h) <= 2, JSON.stringify(r2))
-})
 
 test('title bar buttons are found also in grey (an inactive window), not on a window without them', async () => {
   const { titleButtons } = await import('../web/light-windows.js')
@@ -211,21 +192,24 @@ test('title bar buttons are found when the frame found starts a few pixels insid
 })
 
 test('findWindows: Mac windows by their buttons – the active one and the grey one behind it; nothing on a wallpaper', async () => {
-  const { findWindows } = await import('../web/light-windows.js')
   const behind = { x: 120, y: 90, w: 900, h: 640 }
   const front = { x: 520, y: 260, w: 860, h: 620, active: true, toolbar: true }
-  const found = findWindows(colourScreen([behind, front]))
+  const found = findWindows(colourScreen([behind, front]), 'mac')
   const near = (f, r) => Math.abs(f.x - r.x) <= 3 && Math.abs(f.y - r.y) <= 3 && Math.abs(f.width - r.w) <= 4
   const a = found.find((f) => near(f, front))
   assert.ok(a && a.active && Math.abs(a.height - front.h) <= 4, JSON.stringify(found))
   const b = found.find((f) => near(f, behind))
   assert.ok(b && !b.active, JSON.stringify(found))
   assert.equal(found.length, 2, JSON.stringify(found))
-  assert.deepEqual(findWindows(colourScreen([])), [])
+  assert.deepEqual([a.front, b.front], [true, false], 'the active one lies over the other')
+  assert.deepEqual(findWindows(colourScreen([]), 'mac'), [])
+  // a plain title bar (28 points), too
+  const plain = { x: 200, y: 150, w: 700, h: 500, active: true }
+  const [only] = findWindows(colourScreen([plain]), 'mac')
+  assert.ok(near(only, plain) && Math.abs(only.height - plain.h) <= 4, JSON.stringify(only))
 })
 
 test('findWindows: a Windows window by "─ □ ✕" at its top right', async () => {
-  const { findWindows } = await import('../web/light-windows.js')
   const width = 1400
   const height = 900
   const data = new Uint8ClampedArray(width * height * 4)
@@ -255,8 +239,35 @@ test('findWindows: a Windows window by "─ □ ✕" at its top right', async ()
     put(box + 5, cy + t, 20)
   }
   for (let t = -5; t <= 5; t++) put(close - 92 + t, cy, 20)
-  const found = findWindows({ width, height, data })
+  const found = findWindows({ width, height, data }, 'windows')
   assert.equal(found.length, 1, JSON.stringify(found))
   const f = found[0]
   assert.ok(f.kind === 'windows' && Math.abs(f.x - win.x) <= 3 && Math.abs(f.y - win.y) <= 3 && Math.abs(f.width - win.w) <= 4 && Math.abs(f.height - win.h) <= 4, JSON.stringify(f))
+})
+
+test('workedIn: the window clicked into, not the largest – by its coloured buttons, by coming to the front, by its title bar', () => {
+  const large = { kind: 'windows', x: 0.05, y: 0.05, w: 0.8, h: 0.8, front: true, ink: 100 }
+  const small = { kind: 'windows', x: 0.3, y: 0.3, w: 0.4, h: 0.4, front: false, ink: 100 }
+  const beside = { kind: 'windows', x: 0.86, y: 0.05, w: 0.13, h: 0.3, front: true, ink: 100 }
+  const at = (w, change) => ({ ...w, ...change })
+  assert.equal(workedIn([]), null)
+  // a Mac: the coloured buttons; none coloured (another program's menu, the desktop): none
+  const mac = [at(large, { kind: 'mac' }), at(small, { kind: 'mac', active: true })]
+  assert.equal(workedIn(mac), mac[1])
+  assert.equal(workedIn([mac[0]]), null)
+  // elsewhere: the one that came to the front, also when its title bar looks the same
+  const before = [large, small, beside]
+  const after = [at(large, { front: false }), at(small, { front: true }), beside]
+  assert.equal(workedIn(after, before, large), after[1])
+  // … one just opened
+  assert.equal(workedIn([large, at(small, { front: true })], [large], large).w, small.w)
+  // … or, side by side, the one whose title bar is no longer greyed out
+  const lit = [large, at(beside, { ink: 200 })]
+  assert.equal(workedIn(lit, [large, beside], large), lit[1])
+  // … or the other one, when the one before turned grey
+  assert.equal(workedIn([at(large, { ink: 60 }), beside], [large, beside], large), beside)
+  // nothing changed: the one picked stays; nothing known: the title bar that stands out, else the largest
+  assert.equal(workedIn([large, beside], [large, beside], beside), beside)
+  assert.equal(workedIn(lit), lit[1])
+  assert.equal(workedIn([large, beside]), large)
 })
