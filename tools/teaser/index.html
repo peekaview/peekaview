@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- The two pictures of the start page, recorded by tools/record-teaser.mjs. Left the screen of
+     somebody sharing with PeekaView Desktop: a made-up desktop under the app's own frame and
+     toolbar. Right the real viewer in a browser, connected to it over WebRTC. -->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; display: flex; width: 1600px; transform-origin: 0 0; background: #09090b; font: 13px/1.4 system-ui, sans-serif; }
+  .screen { position: relative; flex: none; width: 800px; height: 500px; overflow: hidden; }
+  iframe { position: absolute; border: 0; }
+  #desk { background: linear-gradient(145deg, #7dd3fc 0%, #6366f1 55%, #312e81 100%); }
+  .window { position: absolute; overflow: hidden; border-radius: 10px; background: #fff; box-shadow: 0 14px 40px rgba(0, 0, 0, .35); }
+  #private { left: 22px; top: 112px; width: 250px; height: 300px; }
+  #shared, #overlay { left: 154px; top: 98px; width: 600px; height: 370px; }
+  #overlay { pointer-events: none; }
+  #toolbar { left: 0; top: 0; width: 800px; height: 86px; color-scheme: dark; }
+  #browser { background: #27272a; }
+  #browser header { display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 14px; }
+  #browser header i { width: 11px; height: 11px; border-radius: 50%; background: #52525b; }
+  #browser header span { margin: 0 auto; padding: 3px 0; width: 330px; border-radius: 7px; background: #18181b; color: #d4d4d8; text-align: center; font-size: 12.5px; transform: translateX(-25px); }
+  #viewer { left: 0; top: 36px; width: 800px; height: 464px; }
+  #mouse { overflow: visible; position: absolute; z-index: 2; left: 0; top: 0; width: 24px; height: 24px; pointer-events: none; }
+  #mouse.cross .arrow, #mouse:not(.cross) .cross { display: none; }
+</style>
+</head>
+<body>
+  <div class="screen" id="desk">
+    <div class="window" id="private"></div>
+    <div class="window" id="shared"></div>
+    <iframe id="overlay"></iframe>
+    <iframe id="toolbar"></iframe>
+  </div>
+  <div class="screen" id="browser">
+    <header><i></i><i></i><i></i><span>peekaview.de</span></header>
+    <iframe id="viewer"></iframe>
+    <svg id="mouse" viewBox="0 0 24 24">
+      <path class="arrow" d="M1 1v17l4-3.8 2.8 6.4 3-1.3-2.8-6.2h5.6z" fill="#09090b" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>
+      <path class="cross" d="M12 3v18M3 12h18" transform="translate(-12 -12)" stroke="#fff" stroke-width="4"/><path class="cross" d="M12 3v18M3 12h18" transform="translate(-12 -12)" stroke="#09090b" stroke-width="1.6"/>
+    </svg>
+  </div>
+  <script type="module" src="desk.js"></script>
+</body>
+</html>

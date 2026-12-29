@@ -143,8 +143,7 @@
     .contacts-offer svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; }
     .contacts-intro { margin: 0 0 12px; color: #a1a1aa; font-size: 13px; }
     /* how it works: three steps below the reasons */
-    #how { width: 100%; max-width: 560px; }
-    #how h2 { margin: 0 0 12px; font-size: 18px; letter-spacing: -.01em; }
+    #uses h2, #how h2, #extras h2 { margin: 0 0 12px; font-size: 18px; letter-spacing: -.01em; }
     #how ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
     #how li { counter-increment: step; display: flex; gap: 12px; padding: 14px 16px; border: 1px solid rgba(255,255,255,.07); border-radius: 14px; background: rgba(24,24,27,.72); }
     #how li::before { content: counter(step); flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgba(239,68,68,.15); color: #fca5a5; font-size: 13px; font-weight: 800; }
@@ -157,14 +156,17 @@
     #name-edit:hover { background: rgba(255,255,255,.08); color: #fafafa; }
     #name-edit:focus-visible { outline: 2px solid #fafafa; outline-offset: 2px; }
     @keyframes spin { to { transform: rotate(360deg); } }
-    /* the teaser: globe behind, headline with the owl and what PeekaView is about beside the card */
+    /* the teaser: the headline beside the card, below them PeekaView at work and what it is for */
     #viewer { z-index: 2; }
     #landing { box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 28px; width: min(1180px, calc(100% - 32px)); margin: 6vh auto 0; }
-    #hero, #features, #stage { width: 100%; max-width: 560px; }
-    /* the remote screen, the owl peeking over its top edge */
-    #stage { position: relative; margin-top: 70px; }
-    #scene { position: relative; z-index: 1; display: block; width: 100%; aspect-ratio: 8 / 5; border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 60px rgba(239,68,68,.08); }
-    #stage .owl-peek { position: absolute; z-index: 0; left: 8%; bottom: calc(100% - 4px); width: clamp(84px, 11vw, 124px); aspect-ratio: 124 / 80; }
+    #hero, #stage, #uses, #how, #extras { width: 100%; max-width: 560px; }
+    /* both sides of a share, the owl peeking over the first one's top edge */
+    #stage { position: relative; display: grid; gap: 22px; margin-top: 70px; }
+    #stage figure { position: relative; z-index: 1; margin: 0; }
+    #stage video { display: block; box-sizing: border-box; width: 100%; height: auto; aspect-ratio: 8 / 5; border: 1px solid rgba(255,255,255,.12); border-radius: 16px; background: #18181b; box-shadow: 0 30px 80px rgba(0,0,0,.55), 0 0 60px rgba(239,68,68,.08); }
+    #stage figcaption { margin-top: 12px; color: #a1a1aa; font-size: 14px; }
+    #stage strong { color: #fafafa; }
+    #stage .owl-peek { position: absolute; z-index: 0; left: 8%; top: 4px; width: clamp(84px, 11vw, 124px); aspect-ratio: 124 / 80; transform: translateY(-100%); }
     #stage .owl-peek > div { aspect-ratio: 1; }
     #hero { text-align: center; }
     .owl-peek { display: block; overflow: hidden; color: #fafafa; cursor: pointer; }
@@ -183,31 +185,34 @@
     .platforms a:hover, .platforms button:hover { border-color: rgba(255,255,255,.25); color: #fafafa; }
     .hero-lead { max-width: 30em; margin: 14px auto 0; color: #a1a1aa; font-size: 16px; line-height: 1.55; }
     #hero-share { width: fit-content; margin: 20px auto 0; padding: 0 26px; }
-    #features { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
-    #features li { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid rgba(255,255,255,.07); border-radius: 14px; background: rgba(24,24,27,.72); backdrop-filter: blur(8px); }
-    #features .feature-icon { flex: none; display: flex; color: #ef4444; }
-    #features .feature-icon svg { width: 30px; height: 30px; stroke-width: 1.9; }
-    #features strong { display: block; font-size: 14px; font-weight: 700; }
-    #features span { display: block; margin-top: 2px; color: #a1a1aa; font-size: 12.5px; line-height: 1.45; }
-    #features a { color: #d4d4d8; text-underline-offset: 3px; }
+    .hero-free { text-wrap: balance; margin: 14px 0 0; color: #d4d4d8; font-size: 14px; font-weight: 600; }
+    .hero-free svg { width: 16px; height: 16px; margin-right: 6px; vertical-align: -3px; color: #86efac; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+    .tiles li { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; border: 1px solid rgba(255,255,255,.07); border-radius: 14px; background: rgba(24,24,27,.72); backdrop-filter: blur(8px); }
+    .tiles i { flex: none; display: flex; color: #ef4444; }
+    .tiles svg { width: 30px; height: 30px; stroke-width: 1.9; }
+    .tiles strong { display: block; font-size: 14px; font-weight: 700; }
+    .tiles span { display: block; margin-top: 2px; color: #a1a1aa; font-size: 12.5px; line-height: 1.45; }
+    .tiles a { color: #d4d4d8; text-underline-offset: 3px; }
     .hero-lead, .hero-title { text-shadow: 0 2px 18px #09090b, 0 0 4px #09090b; }
     @media (max-width: 1039px) { #landing { margin-top: 20px; gap: 20px; } #stage { margin-top: 64px; } }
     /* phones: the card close to the top – the reasons follow below it */
     @media (max-width: 520px) { .hero-lead { display: none; } .hero-title { font-size: 32px; } .platforms { gap: 5px; margin-top: 12px; } .platforms a, .platforms button { gap: 5px; padding: 4px 9px 4px 7px; font-size: 12px; } .platforms svg { width: 15px; height: 15px; } }
     /* wide screens: headline and reasons left, the card right */
     @media (min-width: 1040px) {
-      #landing { grid-template-columns: minmax(0, 1fr) 540px; grid-template-areas: "hero home" "stage home" "features features" "how how"; align-items: start; justify-items: stretch; column-gap: 64px; row-gap: 28px; margin-top: 5vh; }
+      #landing { grid-template-columns: minmax(0, 1fr) 540px; grid-template-areas: "hero home" "stage stage" "uses uses" "how how" "extras extras"; align-items: start; justify-items: stretch; column-gap: 64px; row-gap: 28px; margin-top: 5vh; }
       #hero { grid-area: hero; max-width: none; text-align: left; }
       .hero-lead, #hero-share { margin-left: 0; }
       .platforms { justify-content: flex-start; }
-      #stage { grid-area: stage; max-width: none; margin-top: 70px; }
-      #features { grid-area: features; max-width: none; margin-top: 24px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #stage { grid-area: stage; max-width: none; margin-top: 70px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+      #uses { grid-area: uses; max-width: none; margin-top: 16px; }
+      #extras { grid-area: extras; max-width: none; }
       #home { grid-area: home; }
       #how { grid-area: how; max-width: none; }
-      #how ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      #how ol, .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     /* someone with a link, a share being watched, the apps: only the card */
-    body.solo #hero, body.solo #features, body.solo #how, body.solo #stage, body.solo #topbar { display: none; }
+    body.solo #hero, body.solo #stage, body.solo #uses, body.solo #how, body.solo #extras, body.solo #topbar { display: none; }
     /* the page's own header names PeekaView – the card need not repeat it */
     #topbar { position: relative; display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: min(1180px, calc(100% - 32px)); margin: 22px auto 0; font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
     #topbar i { display: flex; }
@@ -236,8 +241,9 @@
   <section id="hero" aria-labelledby="hero-title">
     <h2 class="hero-title" id="hero-title"><span data-en="Share your screen">Bildschirm teilen</span><br><span class="hero-word" id="hero-word" data-en="in the browser.">im Browser.</span></h2>
     <ul class="platforms" id="platforms" aria-label="Läuft auf" data-en-aria-label="Runs on"></ul>
-    <p class="hero-lead" data-en="You send a link or code, the other person sees your screen in the browser – no installation, no account. Pointing and marking work right away, remote control with the desktop app. Free and end-to-end encrypted.">Du schickst einen Link oder Code, die andere Person sieht deinen Bildschirm im Browser – ohne Installation und ohne Konto. Zeigen und Markieren gehen sofort, Fernsteuerung mit der Desktop-App. Kostenlos und Ende-zu-Ende verschlüsselt.</p>
+    <p class="hero-lead" data-en="You send a link or code, the other person sees your screen in the browser – no installation, no account. Pointing and marking work right away, remote control with the desktop app.">Du schickst einen Link oder Code, die andere Person sieht deinen Bildschirm im Browser – ohne Installation und ohne Konto. Zeigen und Markieren gehen sofort, Fernsteuerung mit der Desktop-App.</p>
     <a class="connect" id="hero-share" href="share" data-en="Share your screen">Bildschirm teilen</a>
+    <p class="hero-free" id="hero-free"><span data-en="Free, also for work and with remote control (desktop app)">Kostenlos, auch beruflich und mit Fernsteuerung (Desktop-App)</span></p>
   </section>
   <main id="home">
     <div class="brand"><i id="logo"></i><span class="brand-name">PeekaView</span><a id="trust" class="pv-trust" href="sicherheit" data-legal title="Wie PeekaView schützt" data-en-title="How PeekaView protects you">P2P · Ende-zu-Ende verschlüsselt</a><div id="profile" hidden></div></div>
@@ -287,8 +293,24 @@
     </div>
   </section>
   </main>
-  <div id="stage" aria-hidden="true"><div class="owl-peek" id="hero-owl" title="Kuckuck!" data-en-title="Peekaboo!"></div><canvas id="scene" hidden></canvas></div>
-  <ul id="features" aria-label="Warum PeekaView" data-en-aria-label="Why PeekaView"></ul>
+  <!-- recorded by tools/record-teaser.mjs -->
+  <section id="stage" aria-label="PeekaView im Einsatz" data-en-aria-label="PeekaView in use">
+    <div class="owl-peek" id="hero-owl" title="Kuckuck!" data-en-title="Peekaboo!" aria-hidden="true"></div>
+    <figure>
+      <video data-src="teaser-share" width="1200" height="750" muted playsinline></video>
+      <figcaption data-en-html="&lt;strong&gt;Your screen&lt;/strong&gt; with PeekaView Desktop: only the window in the red frame is shared.">
+        <strong>Dein Bildschirm</strong> mit PeekaView Desktop: Geteilt wird nur das Fenster im roten Rahmen.</figcaption>
+    </figure>
+    <figure>
+      <video data-src="teaser-watch" width="1200" height="750" muted playsinline></video>
+      <figcaption data-en-html="&lt;strong&gt;Anna’s browser:&lt;/strong&gt; she circles the typing mistake and corrects it by remote control.">
+        <strong>Annas Browser:</strong> Sie kreist den Tippfehler ein und korrigiert ihn per Fernsteuerung.</figcaption>
+    </figure>
+  </section>
+  <section id="uses" aria-labelledby="uses-title">
+    <h2 id="uses-title" data-en="What PeekaView is good for">Wofür du PeekaView nutzen kannst</h2>
+    <ul class="tiles"></ul>
+  </section>
   <section id="how" aria-labelledby="how-title">
     <h2 id="how-title" data-en="How it works">So funktioniert es</h2>
     <ol>
@@ -296,6 +318,10 @@
       <li><div><strong data-en="Pass on the link or code">Link oder Code weitergeben</strong><span data-en="Send the link by chat or email, or read out the two words of the code on the phone, e.g. “Tiger Apfel”.">Per Chat oder E-Mail den Link, am Telefon die zwei Wörter des Codes, z. B. „Tiger Apfel“.</span></div></li>
       <li><div><strong data-en="Let viewers in">Zuschauer zulassen</strong><span data-en="You decide who watches. Then the picture goes directly and encrypted to the other person.">Du entscheidest, wer zusieht. Danach geht das Bild direkt und verschlüsselt zur anderen Person.</span></div></li>
     </ol>
+  </section>
+  <section id="extras" aria-labelledby="extras-title">
+    <h2 id="extras-title" data-en="Also included">Auch dabei</h2>
+    <ul class="tiles"></ul>
   </section>
   </div>
   <dialog id="contacts-dialog" aria-labelledby="contacts-title">

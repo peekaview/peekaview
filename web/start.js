@@ -7,7 +7,7 @@
 import { mountViewer } from './viewer.js'
 import { mountRooms, openRoom } from './fixed-rooms.js'
 import { icon, owl } from './icons.js'
-import { mountOwl, startScene } from './home-scene.js'
+import { mountOwl, mountTeaser } from './home-scene.js'
 import './legal.js'
 import { Signaling, parseRoom } from './signal.js'
 import { displayCode, findByCode, looksLikeCode, parseCode } from './word-code.js'
@@ -36,23 +36,28 @@ for (const [name, label, title, action] of [
   li.append(item)
   $('platforms').append(li)
 }
-// what PeekaView does, beside the card
-for (const [name, title, text] of [
-  ['screen', t('Sofort teilen', 'Share instantly'), t('Link oder Code schicken – zum Ansehen genügt ein Browser.', 'Send a link or code – a browser is all it takes to watch.')],
-  ['control', t('Fernsteuerung', 'Remote control'), t('Maus und Tastatur übergeben – mit der Desktop-App.', 'Hand over mouse and keyboard – with the desktop app.')],
-  ['draw', t('Zeigen und Markieren', 'Point and mark'), t('Eigene Mauszeiger, Zeichnungen und eine gemeinsame Zwischenablage.', 'Your own cursors, drawings and a shared clipboard.')],
-  ['users', t('Ohne Konto', 'No account'), t('Keine Registrierung und keine E-Mail-Adresse nötig.', 'No sign-up and no email address needed.')],
-  ['check', t('Kostenlos und offen', 'Free and open'), t('Der Basic-Tarif bleibt kostenlos, der Code ist <a href="https://github.com/peekaview/peekaview" target="_blank" rel="noopener">Open Source</a>. <a href="preise">Tarife</a>', 'The Basic plan stays free, the code is <a href="https://github.com/peekaview/peekaview" target="_blank" rel="noopener">open source</a>. <a href="preise">Plans</a>')],
-  ['lock', t('P2P · Ende-zu-Ende verschlüsselt', 'P2P · end-to-end encrypted'), t('Bild und Ton gehen direkt von Gerät zu Gerät. <a href="sicherheit" data-legal>Mehr</a>', 'Picture and sound go directly from device to device. <a href="sicherheit" data-legal>More</a>')],
-]) {
-  const li = document.createElement('li')
-  li.innerHTML = `<i class="feature-icon">${icon(name, 30)}</i><div><strong></strong><span>${text}</span></div>`
-  li.querySelector('strong').textContent = title
-  $('features').append(li)
+// what it is for, and what else there is
+const tiles = (section, list) => {
+  for (const [name, title, text] of list) {
+    const li = document.createElement('li')
+    li.innerHTML = `<i>${icon(name, 30)}</i><div><strong>${title}</strong><span>${text}</span></div>`
+    $(section).querySelector('.tiles').append(li)
+  }
 }
+tiles('uses', [
+  ['users', t('Familie und Freunden helfen', 'Help family and friends'), t('Am Telefon sagen sie dir zwei Wörter, du gibst sie hier ein und siehst ihren Bildschirm. Dann zeigst du, wo sie klicken müssen.', 'On the phone they tell you two words, you enter them here and see their screen. Then you show them where to click.')],
+  ['control', t('Kunden unterstützen', 'Support customers'), t('Lass dir den Fehler zeigen, statt ihn dir beschreiben zu lassen. Teilt die andere Person mit der Desktop-App, behebst du ihn gleich selbst.', 'Have the problem shown to you instead of described. If the other person shares with the desktop app, you can fix it yourself right away.')],
+  ['draw', t('Im Team abstimmen', 'Work things out as a team'), t('Zeig einen Entwurf, bis zu zwölf Personen sehen zu. Alle haben einen Mauszeiger mit ihrem Namen und zeichnen direkt ins Bild.', 'Show a draft, up to twelve people can watch. Everyone has a cursor with their name and draws right on the picture.')],
+])
+tiles('extras', [
+  ['clipboard', t('Gemeinsame Zwischenablage', 'Shared clipboard'), t('Texte, Bilder und Dateien bis 100 MB austauschen, ohne Umweg über E-Mail.', 'Exchange text, pictures and files up to 100 MB without a detour by email.')],
+  ['file', t('Sitzungsbericht', 'Session report'), t('Auf Wunsch hält die Desktop-App die Sitzung mit Screenshots und Transkript fest. Der Bericht liegt auf deinem Computer.', 'If you like, the desktop app records the session with screenshots and a transcript. The report is saved on your computer.')],
+  ['check', t('Kostenlos und offen', 'Free and open'), t('Der Basic-Tarif ist kostenlos, auch beruflich. Der Code ist <a href="https://github.com/peekaview/peekaview" target="_blank" rel="noopener">Open Source</a>. <a href="preise">Tarife</a>', 'The Basic plan is free, also for work. The code is <a href="https://github.com/peekaview/peekaview" target="_blank" rel="noopener">open source</a>. <a href="preise">Plans</a>')],
+])
 // "Teilen": from the browser where it can (not on phones); the desktop app for remote control
 $('desktop-download').insertAdjacentHTML('afterbegin', icon('download', 16))
 $('hero-share').insertAdjacentHTML('afterbegin', icon('share', 20))
+$('hero-free').insertAdjacentHTML('afterbegin', icon('check', 16))
 if (!navigator.mediaDevices?.getDisplayMedia) {
   $('share-browser').hidden = $('hero-share').hidden = true
   $('share-unsupported').hidden = false
@@ -387,23 +392,21 @@ async function probe(room) {
 }
 
 // ---------------------------------------------------------------- teaser
-// the globe and the owl only for the start page itself – not for someone who came with a link,
+// the recordings and the owl only for the start page itself – not for someone who came with a link,
 // not inside the apps, not while a share is watched (it would cost the video its frames)
 const params0 = new URLSearchParams(location.search)
 const teaserWanted = !(typeof window.__PV_JOIN__ === 'string' || params0.get('app') === '1')
-let scene = null, owlMounted = false
+let teaserMounted = false
 function updateTeaser() {
   const solo = !teaserWanted || !!linkRoom || !!viewer || !$('opened').hidden
   document.body.classList.toggle('solo', solo)
   // the trust badge: top right of the page – in the card when only the card is shown
   if (!solo) $('topbar').append($('trust'))
   else if (!document.querySelector('.brand #trust')) document.querySelector('.brand .brand-name').after($('trust'))
-  if (!teaserWanted) return
-  if (viewer || !$('opened').hidden) scene?.stop()
-  else if (scene) scene.start()
-  else scene = startScene($('scene'))
-  // the owl watches the remote mouse while the visitor's own rests
-  if (!owlMounted && !solo) { owlMounted = true; mountOwl($('hero-owl'), { watch: () => scene?.cursor() }) }
+  if (solo || teaserMounted) return
+  teaserMounted = true
+  mountTeaser($('stage'))
+  mountOwl($('hero-owl'))
 }
 // the headline's last words, one after the other
 {

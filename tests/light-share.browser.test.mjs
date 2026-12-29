@@ -75,7 +75,7 @@ test('sharing from the browser (as in Firefox): limits said, viewers let in, the
 
     // the viewer sees the picture; remote control is shown as not possible
     await tab('t3')
-    await waitFor("document.querySelector('video')?.videoWidth > 0")
+    await waitFor("document.querySelector('.pv-screen')?.videoWidth > 0")
     assert.equal(await evaluate("document.querySelector('.pv-notice').hidden"), true)
     assert.equal(await evaluate("[...document.querySelectorAll('.pv-dock [data-tool]')].filter(b=>!b.hidden).map(b=>b.dataset.tool+(b.classList.contains('unavailable')?'!':'')).join()"), 'point,draw,control!')
 
@@ -108,7 +108,7 @@ test('sharing from the browser (as in Firefox): limits said, viewers let in, the
     assert.equal(await evaluate("document.querySelector('.pv-viewer').dataset.tool"), 'point', 'the control tool is never chosen')
 
     // the viewer points: the helper jumps there and shows a still picture with the pointer
-    const target = await evaluate("(()=>{const r=document.querySelector('video').getBoundingClientRect();return {x:Math.round(r.left+r.width*.6),y:Math.round(r.top+r.height*.4),nx:.6,ny:.4}})()")
+    const target = await evaluate("(()=>{const r=document.querySelector('.pv-screen').getBoundingClientRect();return {x:Math.round(r.left+r.width*.6),y:Math.round(r.top+r.height*.4),nx:.6,ny:.4}})()")
     await browser('mouse', 'move', String(target.x), String(target.y))
     await browser('mouse', 'down')
     await browser('mouse', 'up')
@@ -180,7 +180,7 @@ test('sharing from the browser (as in Firefox): limits said, viewers let in, the
     await browser('click', '#requests [data-allow]')
     await waitFor("document.querySelector('#viewers').innerText.includes('Cara')")
     await tab('t5')
-    await waitFor("document.querySelector('video')?.videoWidth > 0")
+    await waitFor("document.querySelector('.pv-screen')?.videoWidth > 0")
     await evaluate("WebSocket.prototype.send = () => {}; RTCPeerConnection.prototype.close = () => {}; RTCDataChannel.prototype.close = () => {}; true")
     await browser('tab', 'close', 't5')
     await tab('t1')
@@ -345,8 +345,8 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
     await evaluate("document.querySelector('#footer-modes [data-mode=draw]').click(); true")
     await waitFor("pvLight.host.mode === 'draw'")
     await tab(V)
-    await waitFor("document.querySelector('video')?.videoWidth > 0")
-    const video = await evaluate("[document.querySelector('video').videoWidth, document.querySelector('video').videoHeight]")
+    await waitFor("document.querySelector('.pv-screen')?.videoWidth > 0")
+    const video = await evaluate("[document.querySelector('.pv-screen').videoWidth, document.querySelector('.pv-screen').videoHeight]")
     assert.ok(Math.abs(video[0] - win.width) <= 4 && Math.abs(video[1] - win.height) <= 4, `${video}`)
     assert.equal(await evaluate("document.querySelector('.pv-title').textContent"), 'Fenster')
     // the small window shows, live, what goes out (the very picture: from the canvas cut out) – or,
@@ -360,7 +360,7 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
 
     // a stroke: its place on the screen is the window's – no search
     await browser('click', '.pv-dock [data-tool=draw]')
-    const r = await evaluate("(()=>{const r=document.querySelector('video').getBoundingClientRect();return {l:r.left,t:r.top,w:r.width,h:r.height}})()")
+    const r = await evaluate("(()=>{const r=document.querySelector('.pv-screen').getBoundingClientRect();return {l:r.left,t:r.top,w:r.width,h:r.height}})()")
     await browser('mouse', 'move', String(Math.round(r.l + r.w * 0.3)), String(Math.round(r.t + r.h * 0.5)))
     await browser('mouse', 'down')
     await browser('mouse', 'move', String(Math.round(r.l + r.w * 0.5)), String(Math.round(r.t + r.h * 0.55)))
@@ -474,7 +474,7 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
 
     // the window gone from the screen: viewers see its last picture blurred with a note, never what
     // lies there now
-    const dark = "(()=>{const v=document.querySelector('video');const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;const x=c.getContext('2d');x.drawImage(v,0,0);const d=x.getImageData(0,0,c.width,c.height).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i];return s/(d.length/4)})()"
+    const dark = "(()=>{const v=document.querySelector('.pv-screen');const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;const x=c.getContext('2d');x.drawImage(v,0,0);const d=x.getImageData(0,0,c.width,c.height).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i];return s/(d.length/4)})()"
     await tab(V)
     const bright = await evaluate(dark)
     await tab(P)
@@ -497,7 +497,7 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
       throw new Error(`${e.message}\n${JSON.stringify(await evaluate('({crop: pvLight.crop, tracked: pvLight.tracked})'))}`)
     })
     await tab(V)
-    await waitFor(`Math.abs(document.querySelector('video').videoWidth - ${big.width}) <= 6 && ${dark} > 60`)
+    await waitFor(`Math.abs(document.querySelector('.pv-screen').videoWidth - ${big.width}) <= 6 && ${dark} > 60`)
     await tab(P)
     // made smaller where it is (its right and bottom borders move): the new size, too
     const smaller = { ...big, width: big.width - 120, height: big.height - 60 }
@@ -506,7 +506,7 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
       throw new Error(`${e.message}\n${JSON.stringify(await evaluate('({crop: pvLight.crop, tracked: pvLight.tracked})'))}`)
     })
     await tab(V)
-    await waitFor(`Math.abs(document.querySelector('video').videoWidth - ${smaller.width}) <= 6`)
+    await waitFor(`Math.abs(document.querySelector('.pv-screen').videoWidth - ${smaller.width}) <= 6`)
     await tab(P)
 
     // another choice while sharing: the whole screen – the same viewers, the whole picture
@@ -519,7 +519,7 @@ test('the share in its own small window (as in Firefox: no Picture-in-Picture, c
     await browser('click', '#pick-screen')
     await waitFor("!document.querySelector('#running').hidden && pvLight.host.surface === 'monitor'")
     await tab(V)
-    await waitFor(`document.querySelector('video').videoWidth === ${sw}`)
+    await waitFor(`document.querySelector('.pv-screen').videoWidth === ${sw}`)
     await waitFor("document.querySelector('.pv-title').textContent === 'Bildschirm'")
 
     await tab(P)
@@ -608,7 +608,7 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
     await evaluate("document.querySelector('#requests [data-allow]').scrollIntoView({ block: 'center' }); true")
     await browser('click', '#requests [data-allow]')
     await tab(V)
-    await waitFor("document.querySelector('video')?.videoWidth > 0")
+    await waitFor("document.querySelector('.pv-screen')?.videoWidth > 0")
     // the always-on-top window shows, live, what goes out (above the footer) – where it does not lie
     // over the shared window
     const shared = { left: win.x, top: win.y, width: win.width, height: win.height }
@@ -622,7 +622,7 @@ test('the window "Freigabe läuft" always on top (Picture-in-Picture, as in Chro
 
     // a stroke: a preview in the always-on-top window, in place of the controls (its size stays)
     await browser('click', '.pv-dock [data-tool=draw]')
-    const r = await evaluate("(()=>{const r=document.querySelector('video').getBoundingClientRect();return {l:r.left,t:r.top,w:r.width,h:r.height}})()")
+    const r = await evaluate("(()=>{const r=document.querySelector('.pv-screen').getBoundingClientRect();return {l:r.left,t:r.top,w:r.width,h:r.height}})()")
     const stroke = async (from, to) => {
       await tab(V)
       await browser('mouse', 'move', String(Math.round(r.l + r.w * from)), String(Math.round(r.t + r.h * 0.5)))

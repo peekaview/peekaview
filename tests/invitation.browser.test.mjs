@@ -82,7 +82,7 @@ test('recipient survives verification in another tab or browser and invitation s
     await browser(main,'wait','--text','Keine Rückmeldung von PeekaView Desktop.')
     const retry=await evaluate(main,'qaOpenings.at(-1)')
     assert.notEqual(retry.handoff,opening.handoff,'Retry requires a fresh receipt, never an old installation flag')
-    assert.equal(await evaluate(main,"document.querySelector('.fr-device-choice a').href.endsWith('/download.html')"),true)
+    assert.equal(await evaluate(main,"document.querySelector('.fr-device-choice a').href.endsWith('/download.html#invitation')"),true)
     assert.equal(await evaluate(main,"document.querySelector('form').hidden"),false,'Browser registration remains available when no Desktop responds')
     await browser(main,'set','viewport','393','852')
     await browser(main,'screenshot','/tmp/peekaview-add-device.png')

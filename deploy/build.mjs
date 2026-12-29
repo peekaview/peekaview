@@ -16,7 +16,8 @@ const files = [
   // "Bildschirmfreigabe light": sharing from the browser
   'share.html', 'share-helper.html', 'light-host.js', 'light-geometry.js', 'light-locate.js',
   'light-capture.js', 'light-windows.js', 'light-crop.js', 'light-pick.js', 'light-track.js', 'light-title.js', 'light-pip.js', 'light-mini.js', 'light-help.js', 'light-clip.js',
-  'rooms.webmanifest', 'room-icon.png', 'og.png',
+  'rooms.webmanifest', 'room-icon.png', 'og.png', '404.html',
+  'teaser-share.mp4', 'teaser-share.webp', 'teaser-watch.mp4', 'teaser-watch.webp',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'vendor/pdfjs/LICENSE',
 ]
 await rm(dist, { recursive: true, force: true })
@@ -42,5 +43,5 @@ for (const file of files.filter((f) => /\.(html|js)$/.test(f) && !f.startsWith('
   await writeFile(target, versioned(await readFile(target, 'utf8')))
 }
 await copyFile(resolve(here, '../LICENSE'), resolve(dist, 'LICENSE.txt'))
-await copyFile(resolve(here, '_headers'), resolve(dist, '_headers'))
+for (const file of ['_headers', 'robots.txt', 'sitemap.xml']) await copyFile(resolve(here, file), resolve(dist, file))
 console.log(`Built viewer: ${dist}`)

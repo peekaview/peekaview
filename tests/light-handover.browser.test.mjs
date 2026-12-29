@@ -40,7 +40,7 @@ test('a browser share goes on in PeekaView Desktop: viewers switch over by thems
     await browser('click', '#requests [data-allow]')
     await waitFor("document.querySelector('#viewers').innerText.includes('Anna')")
     await tab('t3')
-    await waitFor("document.querySelector('video')?.videoWidth > 0")
+    await waitFor("document.querySelector('.pv-screen')?.videoWidth > 0")
 
     // "Steuern" offers to go on in PeekaView Desktop (the app is opened by its link – looked at here)
     await tab('t1')
@@ -93,7 +93,7 @@ test('a browser share goes on in PeekaView Desktop: viewers switch over by thems
     await evaluate('window.qaDesktop.admit(window.qaDesktop.requestList[0].peer, true); true')
     await waitFor("window.qaDesktop.viewerList.some((v) => v.name === 'Anna')")
     await tab('t3')
-    await waitFor("document.querySelector('video')?.videoWidth === 640 && document.querySelector('.pv-notice').hidden")
+    await waitFor("document.querySelector('.pv-screen')?.videoWidth === 640 && document.querySelector('.pv-notice').hidden")
     assert.equal(await evaluate("location.hash.slice(1)"), room)
   } finally {
     try {
