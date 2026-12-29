@@ -24,4 +24,5 @@ for (const item of document.querySelectorAll('[data-other]')) item.hidden = item
 document.querySelector('[data-others-title]').textContent = system === 'other' || system === 'phone'
   ? t('PeekaView herunterladen', 'Download PeekaView')
   : t('Andere Systeme', 'Other systems')
-document.querySelector('[data-from-invitation]').hidden = system === 'phone' || system === 'android'
+// opened from the confirmation page of an invitation (fixed-rooms.js), in a tab of its own
+document.querySelector('[data-from-invitation]').hidden = location.hash !== '#invitation'

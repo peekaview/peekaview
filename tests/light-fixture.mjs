@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '../web')
 
-const fakeRelay = `
+export const fakeRelay = `
 Signaling.open = async ({ hostKey = null, secretKey, strictFrom = false, onMessage, onTwin = null }) => {
   const key = secretKey ?? schnorr.utils.randomSecretKey()
   const pubkey = hex(schnorr.getPublicKey(key))

@@ -21,7 +21,7 @@ test('home gives usable entry points, remembers the choice and requests identity
     const file=resolve(web,path==='/'?'index.html':'.'+path+(extname(path)?'':'.html'))
     if(!file.startsWith(web+sep)){response.writeHead(403).end();return}
     try{
-      let body=await readFile(file,'utf8')
+      let body=await readFile(file,/\.(html|js|css)$/.test(file)?'utf8':null)
       if(extname(file)==='.html')body=body.replace('<head>','<head>'+shim)
       if(path==='/signal.js')body+='\nSignaling.open=async options=>{const connection={pubkey:"00".repeat(32),closed:false,send(){},close(){this.closed=true}};if(options.secretKey)qa.viewerConnection=connection;return connection};'
       if(path==='/viewer.js')body=body.replace("  setTool('point')\n  update('connecting')","  window.qa.receive=onText\n  setTool('point')\n  update('connecting')")
@@ -44,6 +44,16 @@ test('home gives usable entry points, remembers the choice and requests identity
     }
     assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#footer a'),a=>a.textContent)"),['Preise','Über PeekaView','Impressum','Datenschutz','Sicherheit'])
     assert.equal(await evaluate("document.querySelector('#trust').textContent"),'P2P · Ende-zu-Ende verschlüsselt')
+    // a share seen from both sides: both recordings run, in step – and stop out of sight
+    await evaluate("document.querySelector('#stage').scrollIntoView({block:'center'});true")
+    await browser('wait','--fn',"[...document.querySelectorAll('#stage video')].every(v=>!v.paused && v.currentTime>.3)")
+    assert.equal(await evaluate("(()=>{const [a,b]=document.querySelectorAll('#stage video');return Math.abs(a.currentTime-b.currentTime)<.2 && Math.abs(a.duration-b.duration)<.1})()"),true)
+    await evaluate("document.querySelectorAll('#stage video').forEach(v=>v.currentTime=v.duration-.1);true")
+    await browser('wait','--fn',"[...document.querySelectorAll('#stage video')].every(v=>!v.paused && v.currentTime<3)")
+    await evaluate("scrollTo(0,document.body.scrollHeight);true")
+    await browser('wait','--fn',"[...document.querySelectorAll('#stage video')].every(v=>v.paused)")
+    // remote control needs the desktop app: said wherever the page promises it
+    assert.match(await evaluate("document.querySelector('#hero-free').textContent"),/auch beruflich und mit Fernsteuerung \(Desktop-App\)/)
     // a sent link shows what it is: title, text and picture of its preview
     assert.deepEqual(await evaluate("['og:title','og:description','og:image'].map(p=>!!document.querySelector('meta[property=\"'+p+'\"]')?.content).concat(!!document.querySelector('meta[name=description]').content,document.title.startsWith('PeekaView – '))"),[true,true,true,true,true])
     // the legal pages open over the start page, which stays where it is
@@ -176,6 +186,18 @@ test('home gives usable entry points, remembers the choice and requests identity
       await browser('wait','.table-wrap')
       assert.equal(await evaluate("(()=>{const table=document.querySelector('.table-wrap');return table.scrollWidth<=table.clientWidth})()"),true,'price table at '+width+' px')
     }
+    // the way back to the confirmation page only for those who came from one
+    for(const [address,hidden] of [['/download',true],['/download.html#invitation',false]]){
+      await browser('open','about:blank')
+      await browser('open',base+address)
+      await browser('wait','[data-others-title]')
+      assert.equal(await evaluate("document.querySelector('[data-from-invitation]').hidden"),hidden,address)
+    }
+    // reduced motion: the stills instead of the recordings
+    await browser('set','media','dark','reduced-motion')
+    await browser('open',base+'/')
+    await evaluate("document.querySelector('#stage').scrollIntoView({block:'center'});true")
+    assert.equal(await evaluate("[...document.querySelectorAll('#stage video')].every(v=>v.poster.endsWith('.webp') && !v.src)"),true)
     // the website in English: chosen in the footer (else the browser's language decides)
     await evaluate("localStorage.removeItem('pv-fixed-rooms-v1');localStorage.setItem('pv-lang','en');true")
     await browser('open',base+'/')

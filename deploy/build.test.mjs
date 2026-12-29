@@ -17,6 +17,12 @@ test('public build includes all viewer modules and excludes private and desktop 
   const preview = (await readFile(resolve(dist, 'index.html'), 'utf8')).match(/property="og:image" content="https:\/\/peekaview\.de\/([^"]+)"/)
   assert.ok(preview && files.includes(preview[1]), 'og:image')
   assert.ok(files.includes('home-scene.js'))
+  // the start page's recordings and their stills
+  for (const [, name] of (await readFile(resolve(dist, 'index.html'), 'utf8')).matchAll(/<video data-src="([^"]+)"/g)) for (const type of ['mp4', 'webp']) assert.ok(files.includes(`${name}.${type}`), `${name}.${type}`)
+  // wrong addresses get a page of their own, whatever their path; search engines find the pages
+  assert.doesNotMatch(await readFile(resolve(dist, '404.html'), 'utf8'), /\s(?:src|href)="(?!\/)/, '404.html: relative address')
+  assert.match(await readFile(resolve(dist, 'robots.txt'), 'utf8'), /^Sitemap: https:\/\/peekaview\.de\/sitemap\.xml$/m)
+  for (const [, page] of (await readFile(resolve(dist, 'sitemap.xml'), 'utf8')).matchAll(/<loc>https:\/\/peekaview\.de\/([^<]*)<\/loc>/g)) assert.ok(files.includes(`${page || 'index'}.html`), `sitemap: ${page}`)
   assert.ok(files.includes('word-code.js'))
   for (const page of ['impressum.html', 'datenschutz.html', 'sicherheit.html', 'warum.html', 'preise.html', 'legal.css', 'legal.js']) assert.ok(files.includes(page), page)
   assert.ok(files.includes('windows.js'))

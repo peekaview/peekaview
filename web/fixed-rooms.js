@@ -524,7 +524,7 @@ export function mountRooms(root, { callId = '', invitation = '', invitationApi =
         if(kind==='device' && !mobile){
           const choice=element('section',undefined,'fr-device-choice')
           choice.append(element('strong','Auf diesem Computer mit PeekaView Desktop'),element('small','Damit kannst du auch deinen eigenen Bildschirm zeigen.','fr-muted'))
-          const download=element('a','Noch nicht installiert? PeekaView Desktop herunterladen');download.href=new URL('download.html',import.meta.url).href;download.target='_blank';download.rel='noopener'
+          const download=element('a','Noch nicht installiert? PeekaView Desktop herunterladen');download.href=new URL('download.html#invitation',import.meta.url).href;download.target='_blank';download.rel='noopener'
           if(desktopState==='waiting' || desktopState==='opened'){
             const status=element('p',desktopState==='opened'?'PeekaView Desktop ist geöffnet. Bestätige das Gerät dort.':'PeekaView Desktop wird geöffnet …','fr-muted');status.setAttribute('role','status');choice.append(status)
           }
